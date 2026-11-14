@@ -8,90 +8,61 @@
 | `camera_user` | `admin` | usuário local |
 | `camera_password` | obrigatório | senha local HTTP/CGI |
 | `http_port` | `80` | HTTP/CGI |
-| `features_port` | `9898` | capabilities e estado OEM |
-| `rtsp_port` | `554` | RTSP |
-| `onvif_port` | `8899` | ONVIF |
+| `features_port` | `9898` | identificação de modelo, firmware, fuso e lentes |
+| `rtsp_port` | `554` | vídeo e capturas |
+| `onvif_port` | `8899` | PTZ e leitura UTC opcional |
 | `validation_interval` | `30` | intervalo do heartbeat ICMP |
+| `auto_sync_time` | `false` | sincronização UTC na JA-A12 / 05.02.31.114 |
 | `debug` | `false` | logs adicionais com segredos mascarados |
 
-## Painel principal
+Reinicie o App após mudar as opções.
 
-Em telas maiores, a linha operacional apresenta:
+## Painel e vídeo
 
-```text
-Lente 1 | Lente 2 | PTZ
-```
+O topo mostra conexão, modelo, firmware, fuso, último contato e sincronização UTC. Abaixo ficam as duas lentes e o PTZ. Os painéis de detecção, alertas, gravação, armazenamento, agendas e JSON bruto foram removidos.
 
-A lente associada ao perfil PTZ ONVIF é destacada. As informações gerais da câmera ficam em uma seção recolhida logo abaixo.
+Use **Iniciar vídeo leve** na lente desejada. O App abre `/live/ch00_1` ou `/live/ch01_1`, o substream original da câmera. O H.264 é copiado para MP4 fragmentado, sem recodificação, redimensionamento, mudança de bitrate ou filtro de FPS. O FFmpeg gera timestamps quando necessário ao contêiner; a imagem comprimida é preservada. Na unidade testada, ambos os substreams são 640×360; a resolução e cadência dependem do firmware.
 
-Cada lente oferece captura manual de frame. O App não mantém uma sessão de vídeo contínua.
+A reprodução usa MediaSource e requer navegador compatível com o perfil H.264 recebido. Não há áudio. Se esse caminho não estiver disponível, use **Capturar frame**.
 
-## PTZ
+Existe somente uma sessão de vídeo por vez no App, inclusive entre navegadores. Para trocar de lente, pare o vídeo atual antes de iniciar o outro. O vídeo para ao sair da página ou ocultar a aba. Não há reconexão automática nem vídeo iniciado em segundo plano.
 
-O controle aceita:
+Durante o vídeo, as capturas adicionais ficam suspensas para não abrir outra sessão RTSP. O PTZ continua disponível com os mesmos comandos, velocidade ONVIF, fallback CGI e parada. A transmissão não mantém o bloqueio de comunicação usado pelos comandos PTZ.
 
-- cima;
-- baixo;
-- esquerda;
-- direita;
-- stop.
+**Parar vídeo** encerra o FFmpeg e libera a sessão. O timeout RTSP limita a espera quando a câmera deixa de responder. Outros consumidores, como NVRs, podem disputar os recursos da câmera. Pare o vídeo se houver instabilidade.
 
-Na primeira movimentação, o backend faz uma descoberta ONVIF mínima. Se houver perfil PTZ válido, usa `ContinuousMove` com a velocidade selecionada. Em caso de falha, utiliza CGI automaticamente.
+## Capturas e PTZ
 
-Enquanto o botão direcional está pressionado, a lente PTZ pode ser atualizada por snapshots com limite de aproximadamente 1 FPS. Ao parar, novas capturas são feitas para atualizar a posição final.
+**Capturar frame** e **Atualizar imagens** também usam os substreams `_1`. As capturas das lentes são sequenciais. Sem vídeo ativo, permanece o acompanhamento por frame da lente PTZ, limitado a aproximadamente 1 FPS, e as capturas após a parada.
 
-## Leitura de estado
+Os comandos e eventos de movimento/parada PTZ foram preservados. A descoberta ONVIF continua no primeiro uso do PTZ, com fallback para CGI.
 
-O painel apresenta, quando disponíveis:
+## Consultas à câmera
 
-- modelo e firmware;
-- estado de rede;
-- canais e codec;
-- armazenamento SD;
-- gravação;
-- detecção de movimento;
-- detecção de pessoa e veículo;
-- tracking;
-- LED e iluminação auxiliar;
-- agendas e estados OEM conhecidos;
-- estado dos serviços locais.
+Na inicialização e recuperação de sessão, o CGI PTZ `stop` continua validando autenticação e `get_deviceFeatures` fornece a identificação essencial. As consultas `getPlatformID`, `getNetWorkState` e `getAPLanP2PSupport` foram retiradas. `RtspConf` é consultado apenas quando a mídia é solicitada, com cache no backend. O heartbeat permanece ICMP.
 
-Esses dados são somente leitura.
+A resposta OEM da 9898 não oferece filtro de campos nesse caminho. O App conserva apenas modelo, firmware, fuso e quantidade de canais; não monta nem devolve os antigos painéis de estado/configurações.
 
-## Inicialização e heartbeat
+## Sincronização automática de horário
 
-Na inicialização:
+Ative **Sincronizar horário automaticamente** nas opções. O padrão é desligado, inclusive em configurações antigas sem essa chave.
 
-1. o CGI PTZ `stop` valida autenticação;
-2. `getPlatformID` lê identificação;
-3. `getNetWorkState` lê o estado de rede;
-4. `getAPLanP2PSupport` lê capabilities LAN;
-5. `get_deviceFeatures` lê estado/capabilities OEM;
-6. `RtspConf` obtém as credenciais RTSP sem abrir mídia.
+A checagem ocorre após a validação inicial e a cada cinco minutos, no próximo heartbeat disponível. Se `validation_interval` for maior que 300 segundos, ele limita essa frequência. A câmera precisa estar online, autenticada, sem movimento PTZ e com comunicação disponível.
 
-Depois disso, o heartbeat usa ICMP. Se a câmera continuar online mas a sessão autenticada precisar ser recuperada, o App repete somente a validação leve.
+O App compara **UTCDateTime** ONVIF com UTC do host. Tolera até cinco segundos. Acima disso, somente a **JA-A12 / 05.02.31.114** identificada recebe o CGI `66482`, com epoch UTC inteiro. Uma nova leitura ONVIF precisa confirmar o ajuste; ACK sozinho não basta.
 
-## RTSP
+**21:00 UTC corresponde a 17:00 em UTC−4; o epoch é o mesmo.** Não se aplica o fuso ao instante enviado. Os campos OEM `LocalDateTime` e `TZ`, potencialmente incorretos, são ignorados. O fuso da câmera não é alterado.
 
-Paths usados para snapshots:
+Mantenha o relógio do host correto. Não há consulta adicional à internet pelo add-on. Datas fora de 2018–2038 bloqueiam a escrita. Falhas ficam separadas da autenticação e só são tentadas novamente no próximo intervalo.
 
-```text
-/live/ch00_0
-/live/ch01_0
-```
-
-A URL RTSP autenticada existe somente no backend.
-
-### Estratégia de mídia
-
-O App não mantém vídeo contínuo por uma limitação observada na JA-A12 de referência. A câmera pode se tornar instável quando vários clientes mantêm conexões RTSP/HTTP/ONVIF ao mesmo tempo, especialmente quando um NVR ou outro software já está consumindo o stream.
-
-O comportamento observado inclui serviços locais parando de responder temporariamente enquanto a câmera ainda responde ICMP. Por isso a estratégia escolhida é abrir o RTSP somente para capturar um frame e fechar imediatamente a sessão. Durante PTZ, os snapshots continuam deliberadamente limitados e sequenciais.
+O log informa correções e falhas. `/api/status` inclui `time_sync`: estado, última checagem e diferença em segundos quando disponível, sem credenciais.
 
 ## Segurança
 
-- apenas IPs locais são aceitos;
-- não há destino HTTP/RTSP arbitrário;
-- paths RTSP e comandos PTZ são allowlisted;
-- credenciais não são retornadas pela API do painel;
-- o App não modifica firmware, Wi-Fi, rede ou configurações internas da câmera.
+- Somente IPs locais são aceitos; não existe proxy genérico de URL ou CGI.
+- Vídeo aceita somente `ch00_1` e `ch01_1`; credenciais ficam no backend.
+- Não há alteração de firmware, rede, Wi-Fi ou qualidade configurada na câmera.
+- Além do PTZ existente, somente a sincronização UTC explicitamente ativada escreve configuração.
+- O App não substitui o isolamento da câmera no roteador.
+
+Veja a [validação de UTC](../docs/TIME-SYNC-VALIDATION.md) e a [validação do painel/vídeo](../docs/VIDEO-VALIDATION-0.18.12.md).

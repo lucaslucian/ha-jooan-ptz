@@ -12,7 +12,7 @@ from urllib.parse import quote, urljoin
 
 import requests
 
-from probe import capture_snapshot, icmp_probe
+from probe import capture_snapshot, icmp_probe, onvif_utc_time
 
 _LOGGER = logging.getLogger("jooan_ptz.camera")
 
@@ -21,6 +21,7 @@ FEATURE_KEY_LENS_MODE = "10008"
 FEATURE_KEY_PLAYBACK_SPEED = "10043"
 FEATURE_VALUE_DOUBLE_LENS = "double"
 RTSP_CREDENTIAL_TTL = 300.0
+CLOCK_TOLERANCE_SECONDS = 5.0
 
 _rtsp_credential_lock = threading.Lock()
 _rtsp_credential_cache: dict[tuple[str, int, str, str], tuple[float, str, str]] = {}
@@ -130,18 +131,10 @@ class DeviceInfo:
 
     def as_dict(self) -> dict:
         return {
-            "device_id": self.device_id,
             "model": self.model,
-            "mac": self.mac,
             "firmware_version": self.firmware_version,
             "timezone": self.timezone,
             "channel_count": self.channel_count,
-            "sdcard_total_mb": self.sdcard_total_mb,
-            "sdcard_free_mb": self.sdcard_free_mb,
-            "properties": self.safe_properties or {},
-            "device_features": self.device_features or {},
-            "local_state": self.local_state or {},
-            "capabilities": self.capabilities or {},
         }
 
 
@@ -332,11 +325,10 @@ class JooanCamera:
         authenticated: bool = True,
         port: int | None = None,
     ):
-        query = {}
+        # The OEM tunnel parser needs a query separator after singleCMD's JSON.
+        query = dict(params or {})
         if authenticated:
             query.update({"userid": self.username, "userkey": self.userkey})
-        if params:
-            query.update(params)
 
         base = self.base_url if port is None else f"http://{self._url_host}:{port}"
         url = urljoin(base + "/", endpoint.lstrip("/"))
@@ -354,6 +346,7 @@ class JooanCamera:
                     params=query,
                     timeout=self.timeout,
                     headers={"Connection": "close"},
+                    allow_redirects=False,
                 )
                 _ = response.content
         except requests.RequestException as exc:
@@ -362,6 +355,8 @@ class JooanCamera:
             ) from None
 
         self._debug_log("RESPONSE: HTTP %s %s", response.status_code, endpoint)
+        if 300 <= response.status_code < 400:
+            raise JooanNetworkError("Camera HTTP redirects are not allowed")
         try:
             response.raise_for_status()
         except requests.HTTPError as exc:
@@ -423,29 +418,39 @@ class JooanCamera:
         """Validate CGI credentials with the already-confirmed PTZ endpoint."""
         return self.command("stop")
 
-    def get_platform_id(self) -> dict:
-        return self._goform("/goform/getPlatformID")
+    def synchronize_time(self) -> dict:
+        """Correct UTC on the validated .114 firmware, then independently read back."""
+        info = self.get_device_features()
+        if info.model != "JA-A12" or info.firmware_version != "84025202":
+            return {"status": "unsupported"}
 
-    def get_network_state(self) -> dict:
-        return self._goform("/goform/getNetWorkState")
+        def drift() -> float:
+            before = time.time()
+            camera_utc = onvif_utc_time(self.ip, self.onvif_port, timeout=self.timeout)
+            after = time.time()
+            if not 0 <= after - before <= CLOCK_TOLERANCE_SECONDS:
+                raise JooanCameraError("UTC clock read was too slow or system time changed")
+            return camera_utc.timestamp() - (before + after) / 2
 
-    def get_ap_lan_p2p_support(self) -> dict:
-        response = self._get("/goform/getAPLanP2PSupport", authenticated=False)
-        data = self._parse_camera_response(response.text)
-        # Keep only capability/identity values observed in local captures.
-        allowed = {
-            "result",
-            "device_id",
-            "resolution",
-            "fullview",
-            "persondet",
-            "DetectType",
-            "audioselect",
-            "model",
-            "isquery",
-            "rtspAuth",
-        }
-        return {key: data[key] for key in allowed if key in data}
+        difference = drift()
+        if abs(difference) <= CLOCK_TOLERANCE_SECONDS:
+            return {"status": "in_sync", "drift_seconds": round(difference, 2)}
+        epoch = int(time.time())
+        if not 1514764800 <= epoch <= 2147483647:
+            raise JooanCameraError("System UTC is outside the camera range (2018-2038)")
+        # Epoch is already UTC. Never apply the camera's display timezone here.
+        payload = json.dumps({"cmd": 66482, "value": epoch}, separators=(",", ":"))
+        ack = self._goform("/goform/getOtherSetttings", {
+            "singleCMD": "APModelByMqttProtocol|mqttData=" + payload,
+        })
+        if any(type(ack.get(key)) is not int or ack[key] != value
+               for key, value in (("cmd", 66482), ("status", 0), ("value", epoch))):
+            raise JooanCameraError("Camera did not acknowledge the UTC clock request")
+        actual = drift()
+        if abs(actual) > CLOCK_TOLERANCE_SECONDS:
+            raise JooanCameraError("UTC clock adjustment was not confirmed by ONVIF readback")
+        return {"status": "synchronized", "drift_seconds": round(actual, 2),
+                "previous_drift_seconds": round(difference, 2)}
 
     def get_device_features(self) -> DeviceInfo:
         response = self._get(
@@ -471,24 +476,13 @@ class JooanCamera:
                 lens_mode,
             )
 
-        safe_properties = _safe_properties(properties)
         return DeviceInfo(
-            device_id=properties.get("device_id"),
             model=properties.get("device_model"),
-            mac=properties.get("device_mac"),
-            firmware_version=(
-                str(properties.get("device_version"))
-                if properties.get("device_version") is not None
-                else None
-            ),
+            firmware_version=(str(properties["device_version"])
+                              if properties.get("device_version") is not None else None),
             timezone=properties.get("timezone"),
             channel_count=channel_count,
-            sdcard_total_mb=_to_int(properties.get("sdcard_total")),
-            sdcard_free_mb=_to_int(properties.get("sdcard_free")),
-            safe_properties=safe_properties,
-            device_features={str(k): v for k, v in features.items()},
-            local_state=_state_from_properties(properties),
-            capabilities=_capabilities(properties, features),
+            safe_properties={}, device_features={}, local_state={}, capabilities={},
         )
 
     def get_rtsp_credentials(self, *, force: bool = False) -> tuple[str, str]:
@@ -533,15 +527,6 @@ class JooanCamera:
         user = quote(username, safe="")
         key = quote(password, safe="")
         return f"rtsp://{user}:{key}@{self._url_host}:{self.rtsp_port}{path}"
-
-
-    def stream_summary(self, channel_count: int) -> dict:
-        username, password = self.get_rtsp_credentials()
-        return {
-            "credentials_confirmed": bool(username and password),
-            "candidate_paths": list(RTSP_PATH_CANDIDATES),
-            "reported_channel_count": max(1, int(channel_count)),
-        }
 
 
     def heartbeat(self) -> dict:

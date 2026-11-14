@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, render_template, request
 
 from camera import JooanAuthError, JooanCamera, redact_secrets
-from probe import onvif_continuous_move, onvif_ptz_discovery
+from probe import onvif_continuous_move, onvif_ptz_discovery, start_substream_video
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,12 +36,14 @@ _state_lock = threading.Lock()
 _camera_io_lock = threading.Lock()
 _ptz_order_lock = threading.Lock()
 _snapshot_lock = threading.Lock()
+_video_active = threading.Event()
 _snapshot_cache: dict[tuple[str, int, str], tuple[float, bytes]] = {}
 SNAPSHOT_CACHE_TTL = 90.0
 CAMERA_IO_LOCK_TIMEOUT = 2.0
 DISCOVERY_GAP = 0.15
 RECOVERY_GRACE = 10.0
 RECOVERY_VALIDATION_INTERVAL = 300.0
+TIME_SYNC_INTERVAL = 300.0
 HEARTBEAT_FAILURE_THRESHOLD = 3
 AUTH_FAILURE_THRESHOLD = 3
 MAX_PTZ_CLIENTS = 64
@@ -50,16 +53,13 @@ _ptz_sequences: dict[str, int] = {}
 _ptz_onvif_disabled_until = 0.0
 _ptz_onvif_discovery_attempted = False
 _validation_started = False
+_last_time_check = None
 _state = {
     "configured": False,
     "online": False,
     "authenticated": False,
     "initial_scan_complete": False,
-    "camera_info": None,
-    "network_state": None,
-    "lan_support": None,
     "device_info": None,
-    "stream_info": None,
     "services": None,
     "onvif_info": None,
     "last_error": None,
@@ -79,6 +79,7 @@ _state = {
     "ptz_onvif_available": False,
     "ptz_last_transport": None,
     "ptz_last_error": None,
+    "time_sync": {"status": "disabled"},
 }
 
 
@@ -197,27 +198,6 @@ def _validate_camera_locked() -> bool:
         time.sleep(DISCOVERY_GAP)
 
         try:
-            platform = camera.get_platform_id()
-        except Exception as exc:
-            _LOGGER.warning("Could not read camera platform information: %s", redact_secrets(exc))
-            platform = None
-        time.sleep(DISCOVERY_GAP)
-
-        try:
-            network = camera.get_network_state()
-        except Exception as exc:
-            _LOGGER.warning("Could not read camera network state: %s", redact_secrets(exc))
-            network = None
-        time.sleep(DISCOVERY_GAP)
-
-        try:
-            lan_support = camera.get_ap_lan_p2p_support()
-        except Exception as exc:
-            _LOGGER.warning("Could not read LAN capability endpoint: %s", redact_secrets(exc))
-            lan_support = None
-        time.sleep(DISCOVERY_GAP)
-
-        try:
             info = camera.get_device_features()
             device_info = info.as_dict()
         except Exception as exc:
@@ -225,26 +205,11 @@ def _validate_camera_locked() -> bool:
             device_info = None
         time.sleep(DISCOVERY_GAP)
 
-        try:
-            channels = (device_info or {}).get("channel_count", 1)
-            stream_info = camera.stream_summary(channels)
-        except Exception as exc:
-            _LOGGER.warning("Could not confirm local RTSP settings: %s", redact_secrets(exc))
-            stream_info = {
-                "credentials_confirmed": False,
-                "candidate_paths": [],
-                "reported_channel_count": (device_info or {}).get("channel_count", 1),
-            }
-
         now = time.time()
         values = {
             "online": True,
             "authenticated": True,
-            "camera_info": platform,
-            "network_state": network,
-            "lan_support": lan_support,
             "device_info": device_info,
-            "stream_info": stream_info,
             "last_error": None,
             "last_check": now,
             "last_seen": now,
@@ -258,22 +223,6 @@ def _validate_camera_locked() -> bool:
             previous_services = dict(_state.get("services") or {})
 
         services = {
-            "http": {
-                "port": camera.http_port,
-                "reachable": True,
-                "source": "authenticated_cgi",
-            },
-            "features": {
-                "port": camera.features_port,
-                "reachable": device_info is not None,
-                "source": "get_deviceFeatures",
-            },
-            "rtsp": {
-                "port": camera.rtsp_port,
-                "reachable": None,
-                "configured": bool((stream_info or {}).get("credentials_confirmed")),
-                "source": "credentials_only",
-            },
             "onvif": dict(
                 previous_services.get("onvif")
                 or {
@@ -403,14 +352,48 @@ def heartbeat_camera() -> bool:
         )
         return previous_online
 
+def check_camera_time() -> None:
+    """Optional, throttled clock maintenance on the existing serialized camera loop."""
+    global _last_time_check
+    try:
+        if load_config().get("auto_sync_time", False) is not True:
+            _last_time_check = None
+            update_state(time_sync={"status": "disabled"})
+            return
+        now = time.monotonic()
+        if _last_time_check is not None and now - _last_time_check < TIME_SYNC_INTERVAL:
+            return
+        with _state_lock:
+            ready = (_state.get("online") and _state.get("authenticated")
+                     and not _state.get("ptz_moving"))
+        if not ready or not _camera_io_lock.acquire(blocking=False):
+            return
+        try:
+            _last_time_check = now
+            result = get_camera().synchronize_time()
+            update_state(time_sync={**result, "last_check": time.time()})
+            if result["status"] == "synchronized":
+                _LOGGER.info("Camera UTC synchronized and verified (previous drift %.2fs)",
+                             result["previous_drift_seconds"])
+            elif result["status"] == "unsupported":
+                _LOGGER.warning("Automatic UTC sync requires JA-A12 firmware 05.02.31.114")
+        finally:
+            _camera_io_lock.release()
+    except Exception as exc:
+        update_state(time_sync={"status": "error", "last_check": time.time(),
+                                "error": "UTC check/synchronization failed; see add-on log"})
+        _LOGGER.warning("Camera UTC check/synchronization failed: %s", redact_secrets(exc))
+
+
 def validation_loop() -> None:
-    # Startup reads only the proven CGI/OEM state. ONVIF is discovered lazily
-    # by the first PTZ movement and RTSP opens only for requested snapshots.
+    # PTZ discovery stays lazy; optional clock maintenance uses one ONVIF read
+    # without media discovery. RTSP opens only for requested snapshots.
     update_state(validation_running=True)
     try:
         validate_camera()
     finally:
         update_state(validation_running=False)
+    check_camera_time()
     while True:
         time.sleep(_validation_interval())
         heartbeat_camera()
@@ -432,6 +415,7 @@ def validation_loop() -> None:
             update_state(last_recovery_validation=now)
             time.sleep(RECOVERY_GRACE)
             validate_camera()
+        check_camera_time()
 
 
 def start_validation() -> None:
@@ -652,6 +636,91 @@ def ptz(direction: str):
         _camera_io_lock.release()
 
 
+@app.get("/api/video/<stream>")
+def video(stream: str):
+    if stream not in {"ch00_1", "ch01_1"}:
+        return jsonify({"error": "Only the camera substreams are allowed"}), 400
+    with _state_lock:
+        ready = _state.get("online") and _state.get("authenticated")
+    if not ready:
+        return jsonify({"error": "Camera session is not ready"}), 503
+    if not _snapshot_lock.acquire(blocking=False):
+        return jsonify({"error": "A snapshot is still running"}), 409
+    try:
+        if _video_active.is_set():
+            return jsonify({"error": "Stop the current video before opening another lens"}), 409
+        _video_active.set()
+    finally:
+        _snapshot_lock.release()
+
+    process = None
+    closed = False
+
+    def close_video():
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        try:
+            if process is not None:
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=2)
+                finally:
+                    process.stdout.close()
+        finally:
+            _video_active.clear()
+
+    try:
+        if not _camera_io_lock.acquire(blocking=False):
+            close_video()
+            return jsonify({"error": "Camera control is busy; try again"}), 409
+        try:
+            camera = get_camera()
+            username, password = camera.get_rtsp_credentials()
+            url = camera.build_rtsp_url_path("/live/" + stream, username, password)
+            process = start_substream_video(url)
+        finally:
+            _camera_io_lock.release()
+        initial = b""
+        codec = None
+        while len(initial) < 65536:
+            chunk = process.stdout.read(4096)
+            if not chunk:
+                break
+            initial += chunk
+            offset = initial.find(b"avcC")
+            if offset >= 0 and len(initial) >= offset + 8 and initial[offset + 4] == 1:
+                codec = "avc1." + initial[offset + 5:offset + 8].hex()
+                break
+        if codec is None:
+            raise ValueError("Substream did not provide H.264 initialization")
+
+        def chunks():
+            try:
+                yield initial
+                while chunk := process.stdout.read(16384):
+                    yield chunk
+            finally:
+                close_video()
+
+        response = Response(chunks(), mimetype="video/mp4", headers={
+            "Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Video-Codec": codec,
+        })
+        response.call_on_close(close_video)
+        return response
+    except Exception:
+        close_video()
+        _LOGGER.warning("Could not open the original H.264 camera substream")
+        return jsonify({"error": "Original H.264 substream unavailable; use snapshots"}), 502
+
+
 def _snapshot_cache_key(stream: str) -> tuple[str, int, str]:
     config = load_config()
     return (
@@ -684,6 +753,11 @@ def _capture_snapshot_with_fallback(
                 cached = cached_image
             else:
                 _snapshot_cache.pop(key, None)
+
+        if _video_active.is_set():
+            if cached is not None:
+                return cached, True
+            raise RuntimeError("Stop video before requesting a new snapshot")
 
         camera_lock_acquired = False
         if not ptz_preview:

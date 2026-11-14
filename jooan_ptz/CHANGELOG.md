@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.18.12
+
+- Removed lower OEM state/configuration panels and moved essential camera information above media controls.
+- Removed startup platform, network and LAN capability queries; RTSP credentials are fetched only when media is requested.
+- Added opt-in original substream video, one lens/session at a time, copied as H.264 into fragmented MP4 without re-encoding, resizing or FPS filters.
+- Suspends additional snapshots during video and closes video when the page is hidden or left. Snapshots also use camera substreams.
+- Preserved PTZ movement/stop handlers, ONVIF speed/fallback and optional UTC synchronization.
+
+## 0.18.11
+
+- Added opt-in automatic UTC clock checking at startup and every five minutes (or the next heartbeat), serialized with existing camera operations.
+- JA-A12 / 05.02.31.114 corrects drift above five seconds using CGI 66482 and verifies the result with an independent ONVIF UTC read. Other firmwares are not written.
+- Uses system UTC epoch without applying display timezone offsets. Does not change the camera timezone, and ignores misleading OEM LocalDateTime/TZ values.
+- Clock failures remain separate from camera authentication and are retried only at the next clock interval.
+
 ## 0.18.10
 
 - Final authentication hardening after the v0.18.9 resilience changes.

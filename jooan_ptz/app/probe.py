@@ -5,6 +5,7 @@ import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
@@ -16,6 +17,30 @@ ONVIF_PTZ = "http://www.onvif.org/ver20/ptz/wsdl"
 ONVIF_SCHEMA = "http://www.onvif.org/ver10/schema"
 ONVIF_REQUEST_GAP = 0.15
 MAX_ONVIF_PROFILES = 4
+
+
+def onvif_utc_time(host: str, port: int = 8899, timeout: float = 3.0) -> datetime:
+    """Read UTC only; stock JA-A12 LocalDateTime and TZ can be misleading."""
+    action = f"{ONVIF_DEVICE}/GetSystemDateAndTime"
+    response = _soap_post(
+        host, port, "/onvif/device_service",
+        _soap_envelope(ONVIF_DEVICE, "tds", "<tds:GetSystemDateAndTime/>"),
+        action=action, timeout=timeout,
+    )
+    root = _parse_xml(response["body"])
+    if response["status"] != 200 or root is None or _soap_fault(root):
+        raise ValueError("Could not read the camera ONVIF UTC clock")
+    utc = root.find(f".//{{{ONVIF_SCHEMA}}}UTCDateTime")
+    try:
+        if utc is None:
+            raise ValueError("missing UTCDateTime")
+        values = [int(utc.findtext(f"{{{ONVIF_SCHEMA}}}{group}/{{{ONVIF_SCHEMA}}}{field}"))
+                  for group, field in (("Date", "Year"), ("Date", "Month"),
+                                       ("Date", "Day"), ("Time", "Hour"),
+                                       ("Time", "Minute"), ("Time", "Second"))]
+        return datetime(*values, tzinfo=timezone.utc)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Camera did not return a valid ONVIF UTCDateTime") from exc
 
 
 def icmp_probe(host: str, timeout: float = 1.5) -> dict[str, Any]:
@@ -471,6 +496,19 @@ def _run(command: list[str], timeout: float) -> subprocess.CompletedProcess[byte
         stderr=subprocess.PIPE,
         timeout=timeout,
         check=False,
+    )
+
+
+def start_substream_video(url: str) -> subprocess.Popen:
+    """Repackage the camera's original substream; no resize, FPS filter or encoder."""
+    return subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+         "-rtsp_transport", "tcp", "-timeout", "5000000", "-fflags", "+genpts", "-i", url,
+         "-map", "0:v:0", "-an", "-c:v", "copy", "-f", "mp4",
+         "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+         "-frag_duration", "500000", "-flush_packets", "1", "pipe:1"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        bufsize=0,
     )
 
 

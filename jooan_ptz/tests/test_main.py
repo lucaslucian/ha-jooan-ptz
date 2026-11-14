@@ -509,28 +509,28 @@ def test_dashboard_template_is_served():
     assert response.status_code == 200
     body = response.get_data(as_text=True)
     assert "CÂMERAS & PTZ" in body
-    assert "Por que usamos snapshots em vez de vídeo contínuo?" in body
+    assert "Substream original · sem recompressão" in body
     assert "snapshotFeed0" in body
     assert "snapshotFeed1" in body
     assert "Preview PTZ · 1 FPS" in body
     assert "ptzSpeed" in body
     assert "generalInfo" in body
-    assert 'class="info-accordion-item camera-info-collapse"' in body
-    assert '<strong>Informações gerais</strong>' in body
+    assert 'class="card essential-info"' in body
     assert 'class="card camera-info-card"' not in body
     assert 'id="feedTile0"' in body
     assert 'id="feedTile1"' in body
     assert 'id="feedPtzMarker0"' in body
     assert 'id="feedPtzMarker1"' in body
     assert 'class="control-bottom"' not in body
-    assert "allReadSettings" in body
+    assert "allReadSettings" not in body
+    assert 'id="videoFeed0"' in body and 'id="videoFeed1"' in body
     assert 'id="headerTitle"' in body
     assert 'class="control-side"' not in body
     assert 'id="statusBanner"' in body
     assert 'aria-live="polite"' in body
-    assert 'class="info-accordion"' in body
-    assert body.count('class="info-accordion-item"') == 4
-    assert body.index('id="section-control"') < body.index('id="overviewCards"')
+    assert 'class="info-accordion"' not in body
+    assert body.index('id="generalInfo"') < body.index('id="section-control"')
+    assert "detectionGrid" not in body and "storageCard" not in body
     assert 'id="probe"' not in body
     assert 'class="tabs"' not in body
     assert "static/app.css" in body

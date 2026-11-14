@@ -2,30 +2,17 @@
 
 ![JOOAN Local Control](logo.png)
 
-Controle local de câmeras JOOAN/CAM720 compatíveis pelo Home Assistant.
+Controle local de câmeras JOOAN/CAM720 pelo Home Assistant.
 
-## Recursos
+- Informações essenciais no topo, sem painéis de configurações brutas.
+- Duas lentes com captura manual e vídeo do substream original, uma lente por vez.
+- H.264 sem recompressão, redução adicional de resolução ou filtro de FPS.
+- PTZ CGI e ONVIF com velocidade, fallback e parada preservados.
+- Heartbeat ICMP e credenciais somente no backend.
+- Sincronização UTC opcional para JA-A12 / 05.02.31.114.
 
-- duas lentes lado a lado;
-- identificação visual da lente PTZ;
-- snapshots RTSP sob demanda;
-- PTZ CGI com `stop`;
-- PTZ ONVIF com velocidade e fallback automático para CGI;
-- acompanhamento visual do PTZ por snapshots em até 1 FPS;
-- leitura de modelo, firmware, rede, SD, gravação, detecção, tracking, iluminação e agendas;
-- heartbeat por ICMP;
-- credenciais mantidas somente no backend.
+Configure IP, usuário e senha local nas opções, inicie o App e abra o painel. Use **Iniciar vídeo leve** para assistir e **Parar vídeo** antes de trocar a lente ou capturar frames. O vídeo exige navegador compatível com H.264 por MediaSource e não transmite áudio.
 
-O App usa snapshots em vez de manter vídeo contínuo porque a câmera de referência pode ficar instável com várias conexões simultâneas, principalmente quando um NVR ou outro software já consome o RTSP. Cada captura abre o stream apenas pelo tempo necessário para obter um frame e fecha a sessão em seguida.
+Para acertar o relógio, ative **Sincronizar horário automaticamente**. A checagem usa UTC do host, corrige diferenças acima de cinco segundos e confirma por ONVIF, sem mudar o fuso.
 
-## Uso
-
-Configure o IP local, usuário e senha da câmera, inicie o App e abra **JOOAN Local Control** pelo painel do Home Assistant.
-
-O App abre RTSP somente quando uma imagem é solicitada. A descoberta ONVIF acontece apenas quando necessária para o PTZ.
-
-## Compatibilidade
-
-Desenvolvido e validado principalmente com **JOOAN JA-A12 / CAM720 dual-lens**. Outras revisões podem ter diferenças de firmware e serviços locais.
-
-Veja a documentação completa no repositório do projeto.
+Outros clientes RTSP podem disputar os recursos da câmera. A [documentação](DOCS.md) descreve opções, consultas e limites.

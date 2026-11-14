@@ -22,7 +22,10 @@ configuration:
     description: Porta ONVIF local usada para descoberta e movimento PTZ. A JA-A12 de referência utiliza 8899.
   validation_interval:
     name: Intervalo do heartbeat
-    description: Segundos entre verificações de disponibilidade por ICMP. O heartbeat não abre conexões HTTP, ONVIF, porta 9898 ou RTSP.
+    description: Segundos entre verificações de disponibilidade por ICMP. A sincronização opcional de horário roda separadamente e usa HTTP/ONVIF quando chega o momento da checagem.
   debug:
     name: Log de depuração
     description: Ativa logs adicionais de diagnóstico. Credenciais e chaves de autenticação continuam mascaradas.
+  auto_sync_time:
+    name: Sincronizar horário automaticamente
+    description: Compara UTC da câmera com o sistema ao iniciar e a cada cinco minutos (ou no próximo heartbeat). Corrige diferenças acima de 5 segundos e confere por ONVIF. Somente JA-A12 / 05.02.31.114. Não altera o fuso; mantenha o relógio do Home Assistant correto.

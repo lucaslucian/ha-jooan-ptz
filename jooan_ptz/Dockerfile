@@ -18,7 +18,7 @@ LABEL \
   io.hass.type="app" \
   io.hass.arch="${BUILD_ARCH}" \
   io.hass.name="JOOAN Local Control" \
-  io.hass.description="Local-only LAN control for compatible JOOAN/CAM720 cameras" \
+  io.hass.description="Local PTZ, native low-resolution video and optional UTC clock sync for JOOAN/CAM720 cameras" \
   org.opencontainers.image.source="https://github.com/lucaslucian/ha-jooan-ptz"
 
 CMD ["/run.sh"]

@@ -24,6 +24,10 @@
       <div id="statusBanner" class="status-banner" role="status" aria-live="polite">Iniciando painel...</div>
     </header>
 
+    <section class="card essential-info" aria-label="Informações da câmera">
+      <div id="generalInfo" class="essential-grid"></div>
+    </section>
+
     <section class="dashboard-section primary-control-section" id="section-control">
       <div class="section-heading primary-heading">
         <div>
@@ -42,12 +46,13 @@
               <span class="section-kicker">VÍDEO LOCAL</span>
               <h2>Duas lentes</h2>
             </div>
-            <span class="badge neutral">Snapshots sob demanda</span>
+            <span class="badge neutral">Substream original · sem recompressão</span>
           </div>
 
           <div class="dual-feed-grid">
             <article id="feedTile0" class="feed-tile">
               <div class="feed-stage">
+                <video id="videoFeed0" aria-label="Vídeo da lente 1" muted autoplay playsinline hidden></video>
                 <img id="snapshotFeed0" alt="Snapshot da lente 1" hidden>
                 <div id="feedEmpty0" class="preview-empty">
                   <strong>Lente 1</strong>
@@ -65,6 +70,7 @@
                 <div id="feedMeta0" class="stream-meta"></div>
                 <div class="toolbar compact">
                   <button class="button secondary" data-snapshot-channel="0">Capturar frame</button>
+                  <button class="button secondary" data-video-channel="0">Iniciar vídeo leve</button>
                 </div>
                 <p id="feedMessage0" class="helper" aria-live="polite">Nenhuma captura recente.</p>
               </div>
@@ -72,6 +78,7 @@
 
             <article id="feedTile1" class="feed-tile">
               <div class="feed-stage">
+                <video id="videoFeed1" aria-label="Vídeo da lente 2" muted autoplay playsinline hidden></video>
                 <img id="snapshotFeed1" alt="Snapshot da lente 2" hidden>
                 <div id="feedEmpty1" class="preview-empty">
                   <strong>Lente 2</strong>
@@ -89,6 +96,7 @@
                 <div id="feedMeta1" class="stream-meta"></div>
                 <div class="toolbar compact">
                   <button class="button secondary" data-snapshot-channel="1">Capturar frame</button>
+                  <button class="button secondary" data-video-channel="1">Iniciar vídeo leve</button>
                 </div>
                 <p id="feedMessage1" class="helper" aria-live="polite">Nenhuma captura recente.</p>
               </div>
@@ -96,16 +104,9 @@
           </div>
 
           <p id="previewMessage" class="helper" aria-live="polite">
-            As imagens são capturadas sob demanda. Durante o movimento PTZ, somente a lente PTZ é atualizada, com limite de um frame por segundo.
+            Vídeo do substream original: uma lente por vez, sem áudio. Pare o vídeo para capturar imagens das duas lentes. O PTZ continua disponível.
           </p>
-          <details class="media-rationale">
-            <summary>Por que usamos snapshots em vez de vídeo contínuo?</summary>
-            <p>
-              A câmera de referência tem poucos recursos para conexões simultâneas. Quando outro software ou NVR já mantém um stream aberto,
-              conexões adicionais RTSP/HTTP/ONVIF podem fazer os serviços locais travarem ou deixarem de responder, mesmo com a câmera ainda acessível na rede.
-              O método mais seguro é abrir o RTSP apenas pelo tempo necessário para capturar um frame e fechar a conexão logo em seguida.
-            </p>
-          </details>
+
         </article>
 
         <article class="card ptz-card">
@@ -151,163 +152,8 @@
 
       </div>
 
-      <details class="info-accordion-item camera-info-collapse">
-        <summary>
-          <span class="accordion-icon">i</span>
-          <span class="accordion-copy">
-            <strong>Informações gerais</strong>
-            <small>Modelo, firmware, rede, canais, RTSP, ONVIF e último contato</small>
-          </span>
-          <span class="accordion-chevron">⌄</span>
-        </summary>
-        <div class="accordion-body">
-          <div id="generalInfo" class="info-list"></div>
-        </div>
-      </details>
     </section>
 
-    <section class="secondary-information" aria-label="Informações da câmera">
-      <div class="secondary-heading">
-        <div>
-          <span class="section-kicker">INFORMAÇÕES</span>
-          <h2>Dados e estado da câmera</h2>
-        </div>
-        <span class="secondary-hint">Clique em uma seção para expandir</span>
-      </div>
-
-      <div class="info-accordion">
-        <details class="info-accordion-item" open>
-          <summary>
-            <span class="accordion-icon">01</span>
-            <span class="accordion-copy">
-              <strong>Resumo e serviços</strong>
-              <small>Estado geral, recursos e serviços locais</small>
-            </span>
-            <span class="accordion-chevron">⌄</span>
-          </summary>
-          <div class="accordion-body">
-            <div id="overviewCards" class="stat-grid"></div>
-            <div class="content-grid two compact-grid">
-              <article class="compact-card">
-                <div class="compact-card-heading">
-                  <div>
-                    <span class="section-kicker">RECURSOS</span>
-                    <h3>Estado atual</h3>
-                  </div>
-                  <span class="badge neutral">Leitura</span>
-                </div>
-                <div id="quickFeatures" class="feature-grid"></div>
-              </article>
-
-              <article class="compact-card">
-                <div class="compact-card-heading">
-                  <div>
-                    <span class="section-kicker">REDE LOCAL</span>
-                    <h3>Serviços</h3>
-                  </div>
-                </div>
-                <div id="serviceList" class="service-list"></div>
-              </article>
-            </div>
-          </div>
-        </details>
-
-        <details class="info-accordion-item">
-          <summary>
-            <span class="accordion-icon">02</span>
-            <span class="accordion-copy">
-              <strong>Detecção e alertas</strong>
-              <small>Movimento, tracking, luzes e notificações reportadas</small>
-            </span>
-            <span class="accordion-chevron">⌄</span>
-          </summary>
-          <div class="accordion-body">
-            <div class="content-grid two compact-grid">
-              <article class="compact-card">
-                <div class="compact-card-heading">
-                  <div>
-                    <span class="section-kicker">ANÁLISE LOCAL</span>
-                    <h3>Detecção & rastreamento</h3>
-                  </div>
-                </div>
-                <div id="detectionGrid" class="setting-grid"></div>
-              </article>
-
-              <article class="compact-card">
-                <div class="compact-card-heading">
-                  <div>
-                    <span class="section-kicker">ILUMINAÇÃO & ALERTAS</span>
-                    <h3>Estados reportados</h3>
-                  </div>
-                </div>
-                <div id="lightingGrid" class="setting-grid"></div>
-              </article>
-            </div>
-          </div>
-        </details>
-
-        <details class="info-accordion-item">
-          <summary>
-            <span class="accordion-icon">03</span>
-            <span class="accordion-copy">
-              <strong>Gravação e armazenamento</strong>
-              <small>Cartão SD, estado da gravação e agendas</small>
-            </span>
-            <span class="accordion-chevron">⌄</span>
-          </summary>
-          <div class="accordion-body">
-            <div class="content-grid two compact-grid">
-              <article class="compact-card">
-                <div class="compact-card-heading">
-                  <div>
-                    <span class="section-kicker">ARMAZENAMENTO</span>
-                    <h3>Cartão SD</h3>
-                  </div>
-                </div>
-                <div id="storageCard"></div>
-              </article>
-
-              <article class="compact-card">
-                <div class="compact-card-heading">
-                  <div>
-                    <span class="section-kicker">ESTADO</span>
-                    <h3>Gravação local</h3>
-                  </div>
-                </div>
-                <div id="recordingCard"></div>
-              </article>
-            </div>
-
-            <article class="compact-card schedules-card">
-              <div class="compact-card-heading">
-                <div>
-                  <span class="section-kicker">AGENDAMENTOS</span>
-                  <h3>Agendas reportadas</h3>
-                </div>
-              </div>
-              <div id="scheduleGrid" class="schedule-grid"></div>
-            </article>
-          </div>
-        </details>
-
-        <details class="info-accordion-item">
-          <summary>
-            <span class="accordion-icon">04</span>
-            <span class="accordion-copy">
-              <strong>Todas as configurações lidas</strong>
-              <small>Estado OEM, capabilities, rede, RTSP e ONVIF</small>
-            </span>
-            <span class="accordion-chevron">⌄</span>
-          </summary>
-          <div class="accordion-body">
-            <p class="helper">
-              Apenas valores realmente retornados pela câmera. Nenhum setter de configuração é exposto.
-            </p>
-            <div id="allReadSettings" class="read-settings-groups"></div>
-          </div>
-        </details>
-      </div>
-    </section>
   </main>
 
   <script src="static/app.js"></script>

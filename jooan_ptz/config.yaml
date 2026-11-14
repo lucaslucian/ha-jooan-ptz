@@ -1,6 +1,6 @@
 name: JOOAN Local Control
-description: Local LAN monitoring, dual-lens media and PTZ control for compatible JOOAN/CAM720 cameras
-version: "0.18.10"
+description: Local PTZ, native low-resolution video and optional UTC clock sync for JOOAN/CAM720 cameras
+version: "0.18.12"
 slug: jooan_ptz
 url: "https://github.com/lucaslucian/ha-jooan-ptz"
 stage: stable
@@ -25,6 +25,7 @@ options:
   rtsp_port: 554
   onvif_port: 8899
   validation_interval: 30
+  auto_sync_time: false
   debug: false
 schema:
   camera_ip: str
@@ -35,4 +36,5 @@ schema:
   rtsp_port: port
   onvif_port: port
   validation_interval: "int(10,3600)"
+  auto_sync_time: bool
   debug: bool

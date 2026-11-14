@@ -8,6 +8,7 @@ let ptzSequence=0;
 let ptzHoldGeneration=0;
 let manualSnapshotBusy=false;
 let ptzSnapshotRequests=0;
+let videoSession=null;
 const snapshotUrls={0:null,1:null};
 const STATUS_REFRESH_MS=5000;
 const PTZ_SNAPSHOT_INTERVAL_MS=1000;
@@ -28,19 +29,10 @@ const esc=value=>String(value??'')
   .replaceAll('>','&gt;')
   .replaceAll('"','&quot;')
   .replaceAll("'","&#039;");
-const boolState=value=>Number(value)===1||value===true;
-const videoInfo=item=>(item?.streams||[]).find(stream=>stream?.codec_type==='video')||{};
 
 function formatTime(value){
   if(!value)return '—';
   try{return new Date(Number(value)*1000).toLocaleString('pt-BR')}catch(_){return '—'}
-}
-
-function formatMb(value){
-  const number=Number(value);
-  if(!Number.isFinite(number))return '—';
-  if(number>=1000)return (number/1000).toFixed(number>=10000?1:2)+' GB';
-  return number.toFixed(0)+' MB';
 }
 
 function settingValue(value){
@@ -61,11 +53,6 @@ function ptzUrl(command,sequence){
     url.searchParams.set('duration_ms','280');
   }
   return url.toString();
-}
-
-function statusBadge(enabled,onLabel='Ativo',offLabel='Inativo'){
-  return '<span class="badge '+(enabled?'success':'neutral')+'"><span class="state-dot '+(enabled?'state-on':'state-off')+'"></span>'+
-    esc(enabled?onLabel:offLabel)+'</span>';
 }
 
 function setHealth(data){
@@ -99,201 +86,36 @@ function setHealth(data){
     banner.textContent='Validação em andamento · mídia e PTZ temporariamente protegidos.';
   }else if(activeDirection){
     banner.className='status-banner warning';
-    banner.textContent='PTZ em movimento · atualizando a lente PTZ por snapshot em até 1 FPS.';
+    banner.textContent='PTZ em movimento.';
   }else if(ptzSnapshotRequests>0){
     banner.className='status-banner warning';
     banner.textContent='Atualizando posição do PTZ · nenhuma sessão de vídeo contínua aberta.';
   }else if(manualSnapshotBusy){
     banner.className='status-banner warning';
     banner.textContent='Capturando snapshot · outras ações de mídia aguardam a conclusão.';
+  }else if(videoSession){
+    banner.className='status-banner ok';
+    banner.textContent='Substream original ao vivo · PTZ disponível.';
   }else{
     banner.className='status-banner ok';
-    banner.textContent='Autenticada · PTZ pronto · RTSP usado somente para snapshots sob demanda.';
+    banner.textContent='Autenticada · PTZ pronto · vídeo e imagens sob demanda.';
   }
 
   const device=data.device_info||{};
-  const model=device.model||data.lan_support?.model||'Câmera local';
+  const model=device.model||'Câmera local';
   $('headerTitle').textContent=model;
-  const meta=[
-    device.firmware_version?['FW',device.firmware_version]:null,
-    device.timezone?['Fuso',device.timezone]:null,
-    data.authenticated?['Auth','OK']:null,
-    ['RTSP','snapshots'],
-    ['PTZ','preview 1 FPS']
-  ].filter(Boolean);
-  $('headerSubtitle').innerHTML=meta.map(([label,value])=>
-    '<span class="header-meta-item"><span>'+esc(label)+'</span> '+esc(value)+'</span>'
-  ).join('');
-}
-
-function renderOverview(data){
-  const device=data.device_info||{};
-  const state=device.local_state||{};
-  const services=data.services||{};
-  const total=device.sdcard_total_mb;
-  const networkRaw=data.network_state?.NETWORKSTATE;
-  const networkFriendly=networkRaw==='CONNECTBUTT'?'Conectada':(networkRaw||'Sem estado reportado');
-  const rtspConfigured=!!data.stream_info?.credentials_confirmed;
-
-  $('overviewCards').innerHTML=[
-    {
-      label:'Dispositivo',
-      value:device.model||data.lan_support?.model||'—',
-      sub:(device.channel_count||'—')+' canais · '+(device.capabilities?.codec||'codec desconhecido')
-    },
-    {
-      label:'Rede',
-      value:data.online?'Online':'Offline',
-      sub:networkFriendly
-    },
-    {
-      label:'Armazenamento',
-      value:formatMb(total),
-      sub:device.sdcard_free_mb===0?'0 MB livre reportado':formatMb(device.sdcard_free_mb)+' livre'
-    },
-    {
-      label:'Mídia',
-      value:rtspConfigured?'RTSP configurado':'RTSP não confirmado',
-      sub:'porta '+(services.rtsp?.port||554)+' · snapshots sob demanda'
-    }
-  ].map(item=>
-    '<div class="stat-card"><span class="label">'+esc(item.label)+'</span><div><div class="value">'+
-    esc(item.value)+'</div><div class="subvalue">'+esc(item.sub)+'</div></div></div>'
-  ).join('');
-
-  const quick=[
-    ['Movimento','motion_detection','md_enable'],
-    ['Gravação','recording','record_enable'],
-    ['LED','led','led'],
-    ['Holofote','floodlight','floodlight'],
-    ['Auto tracking','automatic_tracking','autotrack'],
-    ['Pessoa','person_detection','person_detect'],
-    ['Veículo','vehicle_detection','vehicle_detect'],
-    ['Rastreamento pessoa','person_tracking','person_track_enable']
-  ];
-  $('quickFeatures').innerHTML=quick.map(([label,cap,key])=>{
-    const supported=device.capabilities?.[cap]===true;
-    const enabled=boolState(state[key]);
-    return '<div class="feature-item"><div class="feature-label"><strong>'+esc(label)+'</strong><span>'+
-      (supported?'Suportado pela câmera':'Não detectado')+'</span></div>'+statusBadge(enabled)+'</div>';
-  }).join('');
-
-  const serviceDefs=[
-    ['HTTP',services.http,'80','CGI autenticado'],
-    ['API local',services.features,'9898','Estado OEM'],
-    ['RTSP',services.rtsp,'554','Snapshots sob demanda'],
-    ['ONVIF',services.onvif,'8899','Usado pelo PTZ quando disponível']
-  ];
-  $('serviceList').innerHTML=serviceDefs.map(([label,item,fallback,desc])=>{
-    let className='neutral';
-    let text='Não testado';
-    if(item?.reachable===true){className='success';text='Disponível'}
-    else if(item?.reachable===false){className='danger';text='Indisponível'}
-    else if(label==='RTSP'&&item?.configured){className='warning';text='Configurado'}
-    return '<div class="service-row"><div class="service-left"><div class="service-icon">'+esc(label.slice(0,2))+
-      '</div><div><strong>'+esc(label)+'</strong><small>'+esc(desc)+' · porta '+esc(item?.port||fallback)+
-      '</small></div></div><span class="badge '+className+'">'+esc(text)+'</span></div>';
-  }).join('');
-}
-
-function renderDetection(data){
-  const device=data.device_info||{};
-  const state=device.local_state||{};
-  const capabilities=device.capabilities||{};
-  const defs=[
-    ['Detecção de movimento','motion_detection','md_enable',state.mdsensitivity!=null?'Sensibilidade '+state.mdsensitivity:null],
-    ['Movimento secundário','secondary_motion_detection','sub_md_enable',state.sub_mdsensitivity!=null?'Sensibilidade '+state.sub_mdsensitivity:null],
-    ['Detecção de pessoa','person_detection','person_detect',null],
-    ['Detecção de veículo','vehicle_detection','vehicle_detect',null],
-    ['Rastreamento automático','automatic_tracking','autotrack',null],
-    ['Rastreamento de pessoa','person_tracking','person_track_enable',null]
-  ];
-  $('detectionGrid').innerHTML=defs.map(([label,cap,key,sub])=>{
-    const supported=capabilities[cap]===true;
-    const exists=Object.prototype.hasOwnProperty.call(state,key);
-    const enabled=boolState(state[key]);
-    const value=exists?(enabled?'Ativo':'Inativo'):'—';
-    return '<div class="setting-item"><div><strong>'+esc(label)+'</strong><span>'+
-      esc(sub||(supported?'Suportado':'Não detectado'))+'</span></div><span class="setting-value">'+esc(value)+'</span></div>';
-  }).join('');
-
-  const lights=[
-    ['LED','led','led'],
-    ['Holofote','floodlight','floodlight'],
-    ['Luz amarela','yellow_light','yellowlight'],
-    ['Buzzer',null,'buzzer'],
-    ['Push',null,'msgpush_enable'],
-    ['Sensibilidade de áudio',null,'audiosensitive']
-  ];
-  $('lightingGrid').innerHTML=lights.map(([label,cap,key])=>{
-    const exists=Object.prototype.hasOwnProperty.call(state,key);
-    const supported=cap?capabilities[cap]===true:exists;
-    const raw=state[key];
-    const value=exists?(boolState(raw)?'Ativo':String(raw??'Inativo')):'—';
-    return '<div class="setting-item"><div><strong>'+esc(label)+'</strong><span>'+
-      (supported?'Estado reportado':'Não detectado')+'</span></div><span class="setting-value">'+esc(value)+'</span></div>';
-  }).join('');
-}
-
-function scheduleSummary(schedule){
-  if(!schedule||typeof schedule!=='object')return 'Não reportada';
-  const full='00:00:00-24:00:00';
-  const weekArrays=[1,2,3,4,5,6,7].map(day=>schedule['week'+day]).filter(Array.isArray);
-  if(weekArrays.length===7&&weekArrays.every(list=>list.length===1&&list[0]===full))return '24 horas · 7 dias';
-  if(schedule.start_time==='00:00:00'&&schedule.stop_time==='24:00:00')return '24 horas';
-  if(schedule.start_time||schedule.stop_time)return (schedule.start_time||'—')+' → '+(schedule.stop_time||'—');
-  return 'Agenda personalizada';
-}
-
-function renderRecording(data){
-  const device=data.device_info||{};
-  const state=device.local_state||{};
-  const props=device.properties||{};
-  const total=Number(device.sdcard_total_mb||0);
-  const free=Number(device.sdcard_free_mb);
-  let percent=null;
-  if(total>0&&free>=0&&free<=total)percent=Math.max(0,Math.min(100,((total-free)/total)*100));
-
-  $('storageCard').innerHTML=
-    '<div class="storage-hero"><div><span class="helper">Capacidade reportada</span><div class="big">'+esc(formatMb(total))+
-    '</div></div><span class="badge '+(device.capabilities?.sdcard?'success':'neutral')+'">'+
-    (device.capabilities?.sdcard?'SD suportado':'Sem capability')+'</span></div>'+
-    '<div class="progress"><span style="width:'+(percent==null?0:percent)+'%"></span></div>'+
-    '<div class="info-list"><div class="info-row"><span>Livre reportado</span><strong>'+esc(formatMb(free))+
-    '</strong></div><div class="info-row"><span>Status bruto</span><strong>'+esc(state.sdcard_status??'—')+
-    '</strong></div><div class="info-row"><span>Exceção bruta</span><strong>'+esc(state.sdcard_excepreason??'—')+
-    '</strong></div></div>';
-
-  $('recordingCard').innerHTML=
-    '<div class="storage-hero"><div><span class="helper">Gravação local</span><div class="big">'+
-    (boolState(state.record_enable)?'Ligada':'Desligada')+'</div></div>'+statusBadge(boolState(state.record_enable))+'</div>'+
-    '<div class="info-list"><div class="info-row"><span>Tipo bruto</span><strong>'+esc(state.record_type??props.rectype??'—')+
-    '</strong></div><div class="info-row"><span>Canal reportado</span><strong>'+esc(state.recordechannel??'—')+
-    '</strong></div><div class="info-row"><span>Agenda principal</span><strong>'+
-    esc(scheduleSummary(props.newrecord_schedule||props.record_schedule))+'</strong></div></div>';
-
-  const schedules=[
-    ['Gravação',props.newrecord_schedule||props.record_schedule],
-    ['Push',props.newmsg_push_schedule||props.msgpush_schedule],
-    ['Ocultação PTZ',props.ptz_hide_schedule],
-    ['Alarme sonoro',props.sound_alarm_schedule],
-    ['Luz de alarme',props.alarm_light_schedule],
-    ['Holofote',props.newflood_light_schedule||props.light_schedule]
-  ];
-  $('scheduleGrid').innerHTML=schedules.map(([label,schedule])=>
-    '<div class="schedule-item"><strong>'+esc(label)+'</strong><span>'+esc(scheduleSummary(schedule))+'</span></div>'
-  ).join('');
+  $('headerSubtitle').textContent='Duas lentes · controle pela rede local';
 }
 
 function renderFeedMeta(data,channel){
   const channelId='ch'+String(channel).padStart(2,'0');
-  const path='/live/'+channelId+'_0';
+  const path='/live/'+channelId+'_1';
   const isPtz=(Number(data?.ptz_channel)===channel)||(data?.ptz_channel==null&&channel===0);
   const meta=$('feedMeta'+channel);
   meta.innerHTML=[
-    'Snapshot RTSP',
+    'Substream original',
     path,
-    isPtz?'Preview PTZ · máx. 1 FPS':null
+    isPtz&&!videoSession?'Preview por frame · máx. 1 FPS':null
   ].filter(Boolean).map(value=>'<span class="meta-pill">'+esc(value)+'</span>').join('');
 }
 
@@ -303,70 +125,19 @@ function ptzPreviewChannel(data=lastData){
 
 function renderGeneralInfo(data){
   const device=data.device_info||{};
-  const props=device.properties||{};
-  const services=data.services||{};
+  const clock=data.time_sync||{};
+  const clockLabels={disabled:'Desligada',in_sync:'Em dia',synchronized:'Corrigida',unsupported:'Firmware incompatível',error:'Falha'};
   const rows=[
-    ['Modelo',device.model||data.lan_support?.model||'—'],
-    ['Firmware',device.firmware_version||props.device_version||'—'],
-    ['ID',device.device_id||data.lan_support?.device_id||'—'],
-    ['MAC',device.mac||props.device_mac||'—'],
-    ['IP reportado',props.device_ip||data.network_state?.IP||'—'],
-    ['Canais',device.channel_count??data.stream_info?.reported_channel_count??'—'],
-    ['Codec',device.capabilities?.codec||props.solution||'—'],
-    ['Timezone',device.timezone||props.timezone||'—'],
-    ['RTSP',data.stream_info?.credentials_confirmed?'Credenciais obtidas · porta '+(services.rtsp?.port||554):'Não confirmado'],
-    ['ONVIF',services.onvif?.reachable===true?'Disponível':services.onvif?.reachable===false?'Indisponível':'Não testado'],
-    ['PTZ',data.ptz_onvif_available?'ONVIF + fallback CGI':'CGI'],
-    ['Último contato',formatTime(data.last_seen)]
+    ['Firmware',/^\d+$/.test(device.firmware_version||'')
+      ?[24,16,8,0].map(shift=>String((Number(device.firmware_version)>>>shift)&255).padStart(2,'0')).join('.')
+      :device.firmware_version||'—'],
+    ['Fuso',device.timezone||'—'],
+    ['Último contato',formatTime(data.last_seen)],
+    ['Sincronização UTC',clockLabels[clock.status]||'Aguardando']
   ];
   $('generalInfo').innerHTML=rows.map(([label,value])=>
-    '<div class="info-row"><span>'+esc(label)+'</span><strong>'+esc(settingValue(value))+'</strong></div>'
+    '<div class="info-row"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>'
   ).join('');
-}
-
-function renderSettingGroup(title,value){
-  const entries=Object.entries(value||{}).sort(([a],[b])=>a.localeCompare(b));
-  if(!entries.length)return '';
-  return '<section class="read-settings-group"><h3>'+esc(title)+'</h3><div class="read-setting-grid">'+
-    entries.map(([key,item])=>
-      '<div class="read-setting"><span>'+esc(key)+'</span><strong>'+esc(settingValue(item))+'</strong></div>'
-    ).join('')+'</div></section>';
-}
-
-function renderAllReadSettings(data){
-  const device=data.device_info||{};
-  const onvif=data.onvif_info||{};
-  const ptz=onvif.ptz||{};
-  const network={
-    ...(data.network_state||{}),
-    lan_support:data.lan_support||null
-  };
-  const media={
-    rtsp_port:data.services?.rtsp?.port||554,
-    credentials_confirmed:data.stream_info?.credentials_confirmed??null,
-    candidate_paths:data.stream_info?.candidate_paths||[],
-    ptz_snapshot_interval_ms:PTZ_SNAPSHOT_INTERVAL_MS,
-    ptz_snapshot_channel:ptzPreviewChannel(data)
-  };
-  const onvifState={
-    reachable:onvif.reachable??null,
-    profiles:onvif.profiles||[],
-    ptz_profile_token:ptz.profile_token||null,
-    ptz_nodes:ptz.nodes||[],
-    ptz_status:ptz.status||null,
-    services:onvif.services||{}
-  };
-
-  $('allReadSettings').innerHTML=[
-    renderSettingGroup('Estado OEM',device.local_state||{}),
-    renderSettingGroup('Propriedades OEM',device.properties||{}),
-    renderSettingGroup('Device Features',device.device_features||{}),
-    renderSettingGroup('Capabilities interpretadas',device.capabilities||{}),
-    renderSettingGroup('Plataforma',data.camera_info||{}),
-    renderSettingGroup('Rede e LAN',network),
-    renderSettingGroup('RTSP',media),
-    renderSettingGroup('ONVIF',onvifState)
-  ].filter(Boolean).join('')||'<div class="empty">Nenhuma leitura disponível.</div>';
 }
 
 function renderControl(data){
@@ -391,7 +162,7 @@ function renderControl(data){
 
   const frameBadge=$('ptzFrameBadge');
   if(frameBadge){
-    frameBadge.textContent=activeDirection
+    frameBadge.textContent=videoSession?'Vídeo · FPS originais':activeDirection
       ?'Capturando · Lente '+(frameChannel+1)+' · 1 FPS'
       :'Preview PTZ · Lente '+(frameChannel+1)+' · 1 FPS';
     frameBadge.className='badge '+(activeDirection?'warning':'neutral');
@@ -421,20 +192,22 @@ function enableControls(data){
   $('stop').disabled=!ptzEnabled;
   $('ptzSpeed').disabled=!ptzEnabled;
 
-  const mediaBusy=manualSnapshotBusy||!!activeDirection||ptzSnapshotRequests>0;
+  const mediaBusy=manualSnapshotBusy||!!activeDirection||ptzSnapshotRequests>0||!!videoSession;
   $('refreshSnapshots').disabled=!ready||mediaBusy;
   document.querySelectorAll('[data-snapshot-channel]').forEach(button=>{
     button.disabled=!ready||mediaBusy;
+  });
+  document.querySelectorAll('[data-video-channel]').forEach(button=>{
+    const own=videoSession?.channel===Number(button.dataset.videoChannel);
+    button.disabled=!own&&(!ready||manualSnapshotBusy||ptzSnapshotRequests>0||!!videoSession);
+    button.textContent=own?'Parar vídeo':'Iniciar vídeo leve';
+    button.setAttribute('aria-pressed',String(own));
   });
 }
 
 function renderAll(data){
   setHealth(data);
-  renderOverview(data);
   renderControl(data);
-  renderDetection(data);
-  renderRecording(data);
-  renderAllReadSettings(data);
   enableControls(data);
 
   if(data.last_error&&!data.validation_running){
@@ -492,6 +265,7 @@ function setFeedUi(channel,state,message){
 }
 
 async function loadSnapshotChannel(channel,{ptzPreview=false,finalFrame=false,allowManualBusy=false}={}){
+  if(videoSession)return false;
   if(
     !ptzPreview
     && (
@@ -510,7 +284,7 @@ async function loadSnapshotChannel(channel,{ptzPreview=false,finalFrame=false,al
     enableControls(lastData);
   }
 
-  const stream='ch'+String(channel).padStart(2,'0')+'_0';
+  const stream='ch'+String(channel).padStart(2,'0')+'_1';
   if(ptzPreview){
     const badge=$('feedBadge'+channel);
     badge.textContent='PTZ · capturando';
@@ -519,7 +293,7 @@ async function loadSnapshotChannel(channel,{ptzPreview=false,finalFrame=false,al
       ?'Capturando posição final do PTZ...'
       :'Atualizando durante movimento PTZ · máximo 1 frame/s.';
   }else{
-    setFeedUi(channel,'loading','Capturando um frame do stream principal...');
+    setFeedUi(channel,'loading','Capturando um frame do substream...');
   }
 
   try{
@@ -730,3 +504,97 @@ window.addEventListener('pagehide',()=>{
 
 void refreshStatus();
 statusTimer=setInterval(()=>{if(!document.hidden)void refreshStatus()},STATUS_REFRESH_MS);
+
+function stopVideo(message='Vídeo parado.'){
+  const session=videoSession;
+  if(!session)return;
+  videoSession=null;
+  session.controller.abort();
+  const video=$('videoFeed'+session.channel);
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.hidden=true;
+  if(session.objectUrl)URL.revokeObjectURL(session.objectUrl);
+  setFeedUi(session.channel,'idle',message);
+  if(lastData){setHealth(lastData);renderControl(lastData);enableControls(lastData);}
+}
+
+function waitForMediaEvent(target,event,signal,start){
+  return new Promise((resolve,reject)=>{
+    const finish=error=>{
+      target.removeEventListener(event,done);
+      target.removeEventListener('error',failed);
+      signal.removeEventListener('abort',aborted);
+      if(error)reject(error);else resolve();
+    };
+    const done=()=>finish();
+    const failed=()=>finish(new Error('O navegador não conseguiu reproduzir o substream.'));
+    const aborted=()=>finish(new DOMException('Vídeo interrompido','AbortError'));
+    target.addEventListener(event,done,{once:true});
+    target.addEventListener('error',failed,{once:true});
+    signal.addEventListener('abort',aborted,{once:true});
+    if(signal.aborted){aborted();return;}
+    try{start?.();}catch(error){finish(error);}
+  });
+}
+
+async function startVideo(channel){
+  if(videoSession?.channel===channel){stopVideo();return;}
+  if(videoSession||!lastData?.online||!authenticated||manualSnapshotBusy||ptzSnapshotRequests)return;
+  if(!window.MediaSource){
+    setFeedUi(channel,'error','Este navegador não oferece vídeo H.264 por MediaSource. Use capturar frame.');
+    return;
+  }
+  const session={channel,controller:new AbortController(),objectUrl:null};
+  videoSession=session;
+  const signal=session.controller.signal;
+  const video=$('videoFeed'+channel);
+  setFeedUi(channel,'loading','Abrindo o substream original, sem recompressão...');
+  if(lastData){setHealth(lastData);renderControl(lastData);}
+  try{
+    const stream='ch'+String(channel).padStart(2,'0')+'_1';
+    const response=await fetch(api('api/video/'+stream),{signal,cache:'no-store'});
+    if(!response.ok)throw new Error((await response.json()).error||'Vídeo indisponível');
+    const codec=response.headers.get('X-Video-Codec')||'';
+    if(!/^avc1\.[0-9a-f]{6}$/i.test(codec))throw new Error('Substream H.264 não identificado.');
+    const type='video/mp4; codecs="'+codec+'"';
+    if(!MediaSource.isTypeSupported(type))throw new Error('Perfil H.264 não suportado neste navegador.');
+    const source=new MediaSource();
+    const opened=waitForMediaEvent(source,'sourceopen',signal);
+    session.objectUrl=URL.createObjectURL(source);
+    video.src=session.objectUrl;
+    video.muted=true;
+    video.hidden=false;
+    $('snapshotFeed'+channel).hidden=true;
+    $('feedEmpty'+channel).hidden=true;
+    await opened;
+    const buffer=source.addSourceBuffer(type);
+    const reader=response.body.getReader();
+    while(!signal.aborted){
+      const {value,done}=await reader.read();
+      if(done)break;
+      if(video.currentTime>30&&buffer.buffered.length){
+        await waitForMediaEvent(buffer,'updateend',signal,()=>buffer.remove(0,video.currentTime-15));
+      }
+      await waitForMediaEvent(buffer,'updateend',signal,()=>buffer.appendBuffer(value));
+      if(video.buffered.length){
+        const end=video.buffered.end(video.buffered.length-1);
+        if(end-video.currentTime>3)video.currentTime=Math.max(0,end-1);
+      }
+      void video.play().catch(()=>{});
+      $('feedBadge'+channel).textContent='Ao vivo';
+      $('feedBadge'+channel).className='badge success';
+      $('feedMessage'+channel).textContent='Substream original · resolução e FPS da câmera · sem áudio.';
+    }
+    if(videoSession===session)stopVideo('Transmissão encerrada. Inicie novamente para continuar.');
+  }catch(error){
+    if(videoSession===session)stopVideo('Vídeo indisponível: '+error.message+'. Use capturar frame.');
+  }
+}
+
+document.querySelectorAll('[data-video-channel]').forEach(button=>{
+  button.addEventListener('click',()=>void startVideo(Number(button.dataset.videoChannel)));
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVideo();});
+window.addEventListener('pagehide',()=>stopVideo());
