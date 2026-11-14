@@ -99,7 +99,7 @@ def test_onvif_clock_rejects_invalid_or_local_only_reading(monkeypatch, body, st
 
 
 def test_disabled_clock_option_makes_no_camera_requests(monkeypatch):
-    monkeypatch.setattr(main, "load_config", lambda: {})
+    monkeypatch.setattr(main, "load_config", lambda: {"auto_sync_time": False, "utc_offset": "UTC+02:00"})
     monkeypatch.setattr(main, "get_camera", lambda: pytest.fail("unexpected request"))
     main.check_camera_time()
     assert main._state["time_sync"]["status"] == "disabled"
@@ -109,7 +109,7 @@ def test_enabled_clock_option_runs_at_most_every_five_minutes(monkeypatch):
     calls = []
 
     class Camera:
-        def synchronize_time(self):
+        def synchronize_time(self, **kwargs):
             calls.append(True)
             return {"status": "in_sync", "drift_seconds": 1}
 
@@ -129,7 +129,7 @@ def test_clock_failure_does_not_downgrade_auth_or_retry_each_heartbeat(monkeypat
     calls = []
 
     class Camera:
-        def synchronize_time(self):
+        def synchronize_time(self, **kwargs):
             calls.append(True)
             raise ValueError("unavailable")
 
@@ -231,3 +231,80 @@ def test_invalid_system_date_or_slow_read_blocks_clock_write(monkeypatch, times)
     monkeypatch.setattr(camera, "_goform", lambda *a: pytest.fail("unexpected write"))
     with pytest.raises(JooanCameraError):
         camera.synchronize_time()
+
+
+def test_clock_defaults_to_enabled_and_passes_selected_offset(monkeypatch):
+    calls = []
+    class Camera:
+        def synchronize_time(self, **kwargs):
+            calls.append(kwargs)
+            return {"status": "in_sync", "timezone": "GMT+05:45"}
+    monkeypatch.setattr(main, "load_config", lambda: {"utc_offset": "UTC+05:45"})
+    monkeypatch.setattr(main, "get_camera", lambda: Camera())
+    monkeypatch.setattr(main, "_last_time_check", None)
+    main.update_state(online=True, authenticated=True, ptz_moving=False,
+                      device_info={"model": "JA-A12", "timezone": "GMT+00:00"})
+    main.check_camera_time()
+    assert calls == [{"utc_offset": "UTC+05:45"}]
+    assert main._state["device_info"]["timezone"] == "GMT+05:45"
+
+
+@pytest.mark.parametrize("offset", ["UTC+05:45", "UTC-03:30", "UTC+00:00"])
+def test_selected_timezone_is_verified_and_epoch_stays_utc(monkeypatch, offset):
+    camera = JooanCamera("10.0.0.10", "admin", "test-password")
+    zones = iter(["GMT+01:00", offset.replace("UTC", "GMT")])
+    monkeypatch.setattr(camera, "get_device_features", lambda: DeviceInfo(
+        model="JA-A12", firmware_version="84025202", timezone=next(zones)))
+    monkeypatch.setattr(camera_module.time, "time", lambda: 1893456000)
+    readings = iter([datetime(2020, 1, 1, tzinfo=timezone.utc),
+                     datetime(2020, 1, 1, tzinfo=timezone.utc),
+                     datetime(2030, 1, 1, 0, tzinfo=timezone.utc)])
+    monkeypatch.setattr(camera_module, "onvif_utc_time", lambda *a, **k: next(readings))
+    sent = []
+    def goform(endpoint, params):
+        payload = camera_module.json.loads(params["singleCMD"].split("mqttData=", 1)[1])
+        sent.append(payload)
+        return {**payload, "status": 0}
+    monkeypatch.setattr(camera, "_goform", goform)
+    assert camera.synchronize_time(offset)["status"] == "synchronized"
+    assert sent == [{"cmd": 66357, "value": offset.replace("UTC", "GMT")},
+                    {"cmd": 66482, "value": 1893456000}]
+
+
+@pytest.mark.parametrize("ack,readback", [
+    ({"cmd": 66357, "status": False}, "GMT+02:00"),
+    ({"cmd": 66357, "status": 0}, "GMT+01:00"),
+])
+def test_timezone_failure_blocks_clock_write(monkeypatch, ack, readback):
+    camera = JooanCamera("10.0.0.10", "admin", "test-password")
+    zones = iter(["GMT+01:00", readback])
+    monkeypatch.setattr(camera, "get_device_features", lambda: DeviceInfo(
+        model="JA-A12", firmware_version="84025202", timezone=next(zones)))
+    monkeypatch.setattr(camera_module.time, "time", lambda: 1893456000)
+    monkeypatch.setattr(camera_module, "onvif_utc_time", lambda *a, **k:
+                        datetime(2030, 1, 1, 0, tzinfo=timezone.utc))
+    def goform(endpoint, params):
+        assert '"cmd":66357' in params["singleCMD"]
+        return ack
+    monkeypatch.setattr(camera, "_goform", goform)
+    with pytest.raises(JooanCameraError):
+        camera.synchronize_time("UTC+02:00")
+
+
+def test_matching_timezone_does_not_write(monkeypatch):
+    camera = JooanCamera("10.0.0.10", "admin", "test-password")
+    monkeypatch.setattr(camera, "get_device_features", lambda: DeviceInfo(
+        model="JA-A12", firmware_version="84025202", timezone="GMT+02:00"))
+    monkeypatch.setattr(camera_module.time, "time", lambda: 1893456000)
+    monkeypatch.setattr(camera_module, "onvif_utc_time", lambda *a, **k:
+                        datetime(2030, 1, 1, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(camera, "_goform", lambda *a: pytest.fail("unexpected write"))
+    assert camera.synchronize_time("UTC+02:00")["status"] == "in_sync"
+
+
+@pytest.mark.parametrize("offset", ["UTC+14:00", "GMT+02:00", "UTC+00:00;reboot", None])
+def test_invalid_timezone_rejected_before_camera_requests(monkeypatch, offset):
+    camera = JooanCamera("10.0.0.10", "admin", "test-password")
+    monkeypatch.setattr(camera, "get_device_features", lambda: pytest.fail("unexpected request"))
+    with pytest.raises(ValueError, match="UTC offset"):
+        camera.synchronize_time(offset)

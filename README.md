@@ -2,7 +2,7 @@
 
 ![JOOAN Local Control](docs/images/jooan-local-control-logo.svg)
 
-Controle de câmeras JOOAN/CAM720 pela LAN no Home Assistant. Versão **0.18.12**, para amd64 e aarch64.
+Controle de câmeras JOOAN/CAM720 pela LAN no Home Assistant. Versão **0.18.13**, para amd64 e aarch64.
 
 ## Instalação
 
@@ -25,9 +25,9 @@ Foram removidos os painéis de detecção, alertas, gravação, armazenamento, a
 
 ## Horário automático
 
-Ative **Sincronizar horário automaticamente** nas opções e reinicie o App. O padrão é desligado. Na **JA-A12 / 05.02.31.114**, compara UTC com o host ao iniciar e a cada cinco minutos (ou no próximo heartbeat), corrige diferenças acima de cinco segundos e confirma por ONVIF.
+**Sincronizar horário automaticamente** vem habilitado por padrão. Compara UTC com o host ao iniciar e a cada cinco minutos (ou no próximo heartbeat), corrige diferenças acima de cinco segundos e confirma por ONVIF nas câmeras compatíveis. A opção pode ser desligada.
 
-O fuso não é alterado. **21h UTC corresponde a 17h em UTC−4**, sem modificar o epoch enviado. Mantenha o relógio do host correto.
+Em **Fuso UTC da câmera**, selecione o offset desejado ou mantenha **camera** (manter o fuso atual), o padrão. O ajuste de fuso acompanha a sincronização automática e exige confirmação por leitura. Reinicie o App após mudar as opções. O instante enviado continua em UTC; mantenha o relógio do host correto.
 
 ## Limites e documentação
 

@@ -12,7 +12,8 @@
 | `rtsp_port` | `554` | vídeo e capturas |
 | `onvif_port` | `8899` | PTZ e leitura UTC opcional |
 | `validation_interval` | `30` | intervalo do heartbeat ICMP |
-| `auto_sync_time` | `false` | sincronização UTC na JA-A12 / 05.02.31.114 |
+| `auto_sync_time` | `true` | sincronização UTC nas câmeras compatíveis |
+| `utc_offset` | `camera` | mantém o fuso atual ou aplica o offset UTC selecionado |
 | `debug` | `false` | logs adicionais com segredos mascarados |
 
 Reinicie o App após mudar as opções.
@@ -45,13 +46,13 @@ A resposta OEM da 9898 não oferece filtro de campos nesse caminho. O App conser
 
 ## Sincronização automática de horário
 
-Ative **Sincronizar horário automaticamente** nas opções. O padrão é desligado, inclusive em configurações antigas sem essa chave.
+**Sincronizar horário automaticamente** vem habilitado por padrão, inclusive em configurações sem essa chave. Instalações que já salvaram `false` mantêm essa escolha; ative a opção para usar a correção.
 
 A checagem ocorre após a validação inicial e a cada cinco minutos, no próximo heartbeat disponível. Se `validation_interval` for maior que 300 segundos, ele limita essa frequência. A câmera precisa estar online, autenticada, sem movimento PTZ e com comunicação disponível.
 
 O App compara **UTCDateTime** ONVIF com UTC do host. Tolera até cinco segundos. Acima disso, somente a **JA-A12 / 05.02.31.114** identificada recebe o CGI `66482`, com epoch UTC inteiro. Uma nova leitura ONVIF precisa confirmar o ajuste; ACK sozinho não basta.
 
-**21:00 UTC corresponde a 17:00 em UTC−4; o epoch é o mesmo.** Não se aplica o fuso ao instante enviado. Os campos OEM `LocalDateTime` e `TZ`, potencialmente incorretos, são ignorados. O fuso da câmera não é alterado.
+Em **Fuso UTC da câmera**, `camera` mantém o fuso existente. Os demais valores selecionam os offsets aceitos pelo protocolo da câmera. Com a sincronização ligada, um fuso diferente é enviado pelo CGI `66357` e confirmado pela porta de identificação antes de conferir novamente UTC. Não se aplica o offset ao epoch enviado. Os campos OEM `LocalDateTime` e `TZ`, potencialmente incorretos, são ignorados. O seletor representa um offset fixo, sem escolha de cidade ou regras de horário de verão.
 
 Mantenha o relógio do host correto. Não há consulta adicional à internet pelo add-on. Datas fora de 2018–2038 bloqueiam a escrita. Falhas ficam separadas da autenticação e só são tentadas novamente no próximo intervalo.
 
@@ -62,7 +63,7 @@ O log informa correções e falhas. `/api/status` inclui `time_sync`: estado, ú
 - Somente IPs locais são aceitos; não existe proxy genérico de URL ou CGI.
 - Vídeo aceita somente `ch00_1` e `ch01_1`; credenciais ficam no backend.
 - Não há alteração de firmware, rede, Wi-Fi ou qualidade configurada na câmera.
-- Além do PTZ existente, somente a sincronização UTC explicitamente ativada escreve configuração.
+- Além do PTZ existente, a sincronização automática escreve horário e, se selecionado, fuso. Ela vem habilitada e pode ser desligada nas opções.
 - O App não substitui o isolamento da câmera no roteador.
 
 Veja a [validação de UTC](../docs/TIME-SYNC-VALIDATION.md) e a [validação do painel/vídeo](../docs/VIDEO-VALIDATION-0.18.12.md).

@@ -356,7 +356,8 @@ def check_camera_time() -> None:
     """Optional, throttled clock maintenance on the existing serialized camera loop."""
     global _last_time_check
     try:
-        if load_config().get("auto_sync_time", False) is not True:
+        config = load_config()
+        if config.get("auto_sync_time", True) is not True:
             _last_time_check = None
             update_state(time_sync={"status": "disabled"})
             return
@@ -370,7 +371,12 @@ def check_camera_time() -> None:
             return
         try:
             _last_time_check = now
-            result = get_camera().synchronize_time()
+            result = get_camera().synchronize_time(utc_offset=config.get("utc_offset", "camera"))
+            if result.get("timezone"):
+                with _state_lock:
+                    if _state.get("device_info"):
+                        _state["device_info"] = {**_state["device_info"],
+                                                 "timezone": result["timezone"]}
             update_state(time_sync={**result, "last_check": time.time()})
             if result["status"] == "synchronized":
                 _LOGGER.info("Camera UTC synchronized and verified (previous drift %.2fs)",

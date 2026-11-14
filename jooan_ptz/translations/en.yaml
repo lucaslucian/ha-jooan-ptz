@@ -28,4 +28,7 @@ configuration:
     description: Enables additional diagnostic logging. Credentials and authentication keys remain redacted.
   auto_sync_time:
     name: Automatically synchronize camera time
-    description: Compares camera UTC with system time at startup and every five minutes (or the next heartbeat). Corrects drift above 5 seconds and verifies via ONVIF. JA-A12 / 05.02.31.114 only. Leaves timezone unchanged; keep the Home Assistant clock accurate.
+    description: Enabled by default. Compares UTC with system time at startup and every five minutes; corrects drift above 5 seconds on compatible cameras and verifies via ONVIF. Also applies the selected timezone. Keep the Home Assistant clock accurate.
+  utc_offset:
+    name: Camera UTC offset
+    description: Select the desired UTC offset. camera preserves the current timezone without forcing an offset. Applied only with automatic synchronization enabled; restart after changing. The offset is never added to the UTC epoch.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.13
+
+- Enabled automatic UTC synchronization by default; explicitly saved disabled settings remain respected.
+- Added a camera UTC offset selector, preserving the existing camera timezone by default. Selected offsets are applied only during enabled synchronization and require readback confirmation.
+- Kept UTC epoch independent of the selected offset and retained the existing device compatibility checks.
+- Updated Home Assistant options and documentation; removed firmware versions and the fixed UTC offset example from both READMEs.
+
 ## 0.18.12
 
 - Removed lower OEM state/configuration panels and moved essential camera information above media controls.

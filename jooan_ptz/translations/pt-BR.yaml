@@ -28,4 +28,7 @@ configuration:
     description: Ativa logs adicionais de diagnóstico. Credenciais e chaves de autenticação continuam mascaradas.
   auto_sync_time:
     name: Sincronizar horário automaticamente
-    description: Compara UTC da câmera com o sistema ao iniciar e a cada cinco minutos (ou no próximo heartbeat). Corrige diferenças acima de 5 segundos e confere por ONVIF. Somente JA-A12 / 05.02.31.114. Não altera o fuso; mantenha o relógio do Home Assistant correto.
+    description: Habilitado por padrão. Compara UTC com o sistema ao iniciar e a cada cinco minutos; corrige diferenças acima de 5 segundos nas câmeras compatíveis e confirma por ONVIF. Também aplica o fuso selecionado. Mantenha o relógio do Home Assistant correto.
+  utc_offset:
+    name: Fuso UTC da câmera
+    description: Selecione o offset UTC desejado. camera mantém o fuso atual, sem impor um offset. Só é aplicado com a sincronização automática ligada; reinicie após alterar. O offset não é somado ao instante UTC enviado.

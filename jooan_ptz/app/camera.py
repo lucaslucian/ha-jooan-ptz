@@ -22,6 +22,12 @@ FEATURE_KEY_PLAYBACK_SPEED = "10043"
 FEATURE_VALUE_DOUBLE_LENS = "double"
 RTSP_CREDENTIAL_TTL = 300.0
 CLOCK_TOLERANCE_SECONDS = 5.0
+CAMERA_UTC_OFFSETS = frozenset(
+    [f"UTC-{hour:02}:00" for hour in range(1, 13)]
+    + [f"UTC+{hour:02}:00" for hour in range(13)]
+    + ["UTC-04:30", "UTC-03:30", "UTC+03:30", "UTC+04:30", "UTC+05:30",
+       "UTC+05:45", "UTC+06:30", "UTC+09:30"]
+)
 
 _rtsp_credential_lock = threading.Lock()
 _rtsp_credential_cache: dict[tuple[str, int, str, str], tuple[float, str, str]] = {}
@@ -418,8 +424,10 @@ class JooanCamera:
         """Validate CGI credentials with the already-confirmed PTZ endpoint."""
         return self.command("stop")
 
-    def synchronize_time(self) -> dict:
+    def synchronize_time(self, utc_offset: str = "camera") -> dict:
         """Correct UTC on the validated .114 firmware, then independently read back."""
+        if not isinstance(utc_offset, str) or (utc_offset != "camera" and utc_offset not in CAMERA_UTC_OFFSETS):
+            raise ValueError("Unsupported camera UTC offset")
         info = self.get_device_features()
         if info.model != "JA-A12" or info.firmware_version != "84025202":
             return {"status": "unsupported"}
@@ -433,8 +441,26 @@ class JooanCamera:
             return camera_utc.timestamp() - (before + after) / 2
 
         difference = drift()
+        epoch = int(time.time())
+        if not 1514764800 <= epoch <= 2147483647:
+            raise JooanCameraError("System UTC is outside the camera range (2018-2038)")
+        if utc_offset != "camera":
+            selected_zone = utc_offset.replace("UTC", "GMT", 1)
+            if info.timezone != selected_zone:
+                payload = json.dumps({"cmd": 66357, "value": selected_zone}, separators=(",", ":"))
+                ack = self._goform("/goform/getOtherSetttings", {
+                    "singleCMD": "APModelByMqttProtocol|mqttData=" + payload,
+                })
+                if any(type(ack.get(key)) is not int or ack[key] != value
+                       for key, value in (("cmd", 66357), ("status", 0))):
+                    raise JooanCameraError("Camera did not acknowledge the timezone request")
+                info = self.get_device_features()
+                if info.timezone != selected_zone:
+                    raise JooanCameraError("Camera timezone adjustment was not confirmed by readback")
+                difference = drift()
         if abs(difference) <= CLOCK_TOLERANCE_SECONDS:
-            return {"status": "in_sync", "drift_seconds": round(difference, 2)}
+            return {"status": "in_sync", "drift_seconds": round(difference, 2),
+                    "timezone": info.timezone}
         epoch = int(time.time())
         if not 1514764800 <= epoch <= 2147483647:
             raise JooanCameraError("System UTC is outside the camera range (2018-2038)")
@@ -450,7 +476,7 @@ class JooanCamera:
         if abs(actual) > CLOCK_TOLERANCE_SECONDS:
             raise JooanCameraError("UTC clock adjustment was not confirmed by ONVIF readback")
         return {"status": "synchronized", "drift_seconds": round(actual, 2),
-                "previous_drift_seconds": round(difference, 2)}
+                "previous_drift_seconds": round(difference, 2), "timezone": info.timezone}
 
     def get_device_features(self) -> DeviceInfo:
         response = self._get(
