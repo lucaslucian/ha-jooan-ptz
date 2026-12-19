@@ -424,6 +424,79 @@ class JooanCamera:
         """Validate CGI credentials with the already-confirmed PTZ endpoint."""
         return self.command("stop")
 
+    def _preset_request(self, command, **fields):
+        payload = json.dumps({"cmd": command, **fields}, separators=(",", ":"))
+        ack = self._goform("/goform/getOtherSetttings", {
+            "singleCMD": "APModelByMqttProtocol|mqttData=" + payload,
+        })
+        if (ack.get("cmd") != command or type(ack.get("status")) is not int
+                or ack["status"] != 0):
+            raise JooanCameraError("A câmera recusou o pedido de preset. Confira as vagas e se a posição já existe.")
+        return ack
+
+    def _position(self):
+        data = self._goform("/goform/SingleHandlebyCommand", {"singleCMD": "getptzposition"})
+        if data.get("result") not in ("success", "successful", "ok") or any(
+            type(data.get(k)) is not int for k in ("x", "y", "x_max", "y_max")
+        ) or not (0 <= data["x"] <= data["x_max"] and 0 <= data["y"] <= data["y_max"]):
+            raise JooanCameraError("Leitura de posição inválida.")
+        return data["x"], data["y"]
+
+    def _home_preset(self):
+        slots = self._preset_request(66486).get("ptz_coordinate")
+        if not isinstance(slots, list) or len(slots) > 6:
+            raise JooanCameraError("Lista de presets inválida.")
+        home = None
+        seen = set()
+        for slot in slots:
+            number = slot.get("coordinateID") if isinstance(slot, dict) else None
+            if type(number) is not int or not 0 <= number < 6 or number in seen:
+                raise JooanCameraError("Identificador de preset inválido.")
+            seen.add(number)
+            if not isinstance(slot.get("name"), str):
+                raise JooanCameraError("Nome de preset inválido.")
+            match = re.fullmatch(r"HA-Home-(\d{1,6})-(\d{1,6})", slot["name"], re.ASCII)
+            if match:
+                if home is not None:
+                    raise JooanCameraError("Há duas referências HA-Home. Revise os presets na câmera.")
+                home = number, tuple(map(int, match.groups()))
+        return home
+
+    def home_position(self, action):
+        info = self.get_device_features()
+        if info.model != "JA-A12" or info.firmware_version != "84025202":
+            raise JooanCameraError("A posição de referência exige JA-A12 com firmware .114.")
+        home = self._home_preset()
+        if action == "clear":
+            if home:
+                self._preset_request(66490, ptz_coordinate=[{"coordinateID": home[0]}])
+                if self._home_preset() is not None:
+                    raise JooanCameraError("A remoção da referência não foi confirmada.")
+            return "empty"
+        if home is None and action != "save":
+            return "empty"
+        position = self._position()
+        if action == "save":
+            if home is not None:
+                if home[1] == position:
+                    return "aligned"
+                raise JooanCameraError("Remova a referência anterior antes de salvar a nova.")
+            x, y = position
+            ack = self._preset_request(66485, name=f"HA-Home-{x}-{y}")
+            if (type(ack.get("coordinateID")) is not int
+                    or self._home_preset() != (ack["coordinateID"], position)
+                    or self._position() != position):
+                raise JooanCameraError("Referência não confirmada. Confira a posição antes de ativar o retorno.")
+            return "aligned"
+        if position == home[1]:
+            return "aligned"
+        if action == "verify":
+            return "missed"
+        if action != "restore":
+            raise ValueError("Unknown home action")
+        self._preset_request(66491, coordinateID=home[0])
+        return "returning"
+
     def synchronize_time(self, utc_offset: str = "camera") -> dict:
         """Correct UTC on the validated .114 firmware, then independently read back."""
         if not isinstance(utc_offset, str) or (utc_offset != "camera" and utc_offset not in CAMERA_UTC_OFFSETS):
@@ -475,6 +548,8 @@ class JooanCamera:
         actual = drift()
         if abs(actual) > CLOCK_TOLERANCE_SECONDS:
             raise JooanCameraError("UTC clock adjustment was not confirmed by ONVIF readback")
+        if utc_offset != "camera" and self.get_device_features().timezone != selected_zone:
+            raise JooanCameraError("Configured timezone changed during UTC adjustment")
         return {"status": "synchronized", "drift_seconds": round(actual, 2),
                 "previous_drift_seconds": round(difference, 2), "timezone": info.timezone}
 

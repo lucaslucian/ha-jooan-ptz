@@ -5,6 +5,15 @@ let authenticated=false;
 let activeDirection=null;
 let statusTimer=null;
 let ptzSequence=0;
+let homeBusy=false;
+const homeLabels={
+  waiting:'Aguardando consulta.',
+  aligned:'Câmera na posição salva.',
+  empty:'Nenhuma referência salva.',
+  returning:'Retorno solicitado. Aguardando leitura da posição.',
+  missed:'A câmera ainda está fora da posição salva.',
+  error:'Falha na verificação. Consulte o log do App.'
+};
 let ptzHoldGeneration=0;
 let manualSnapshotBusy=false;
 let ptzSnapshotRequests=0;
@@ -191,6 +200,11 @@ function enableControls(data){
   document.querySelectorAll('[data-dir]').forEach(button=>button.disabled=!ptzEnabled);
   $('stop').disabled=!ptzEnabled;
   $('ptzSpeed').disabled=!ptzEnabled;
+  const compatible=data.device_info?.model==='JA-A12' && data.device_info?.firmware_version==='84025202';
+  document.querySelectorAll('[data-home]').forEach(button=>{
+    button.disabled=!ptzEnabled||!compatible||!!activeDirection||data.ptz_moving||homeBusy;
+  });
+  $('homeState').textContent=homeLabels[data.home_position]||'';
 
   const mediaBusy=manualSnapshotBusy||!!activeDirection||ptzSnapshotRequests>0||!!videoSession;
   $('refreshSnapshots').disabled=!ready||mediaBusy;
@@ -597,4 +611,27 @@ document.querySelectorAll('[data-video-channel]').forEach(button=>{
   button.addEventListener('click',()=>void startVideo(Number(button.dataset.videoChannel)));
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVideo();});
+document.querySelectorAll('[data-home]').forEach(button=>{
+  button.addEventListener('click',async ()=>{
+    if(homeBusy||!lastData)return;
+    const action=button.dataset.home;
+    if(action==='clear'&&!window.confirm('Remover a posição de referência da câmera?'))return;
+    homeBusy=true;
+    enableControls(lastData);
+    $('homeError').textContent='';
+    try{
+      const response=await fetch(api('api/home/'+action),{
+        method:'POST',headers:{'Content-Type':'application/json'},body:'{}'
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Falha ao acessar a câmera.');
+      await refreshStatus();
+    }catch(error){
+      $('homeError').textContent=error.message;
+    }finally{
+      homeBusy=false;
+      enableControls(lastData);
+    }
+  });
+});
 window.addEventListener('pagehide',()=>stopVideo());

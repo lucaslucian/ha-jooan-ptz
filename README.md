@@ -2,7 +2,7 @@
 
 ![JOOAN Local Control](docs/images/jooan-local-control-logo.svg)
 
-Controle de câmeras JOOAN/CAM720 pela LAN no Home Assistant. Versão **0.18.13**, para amd64 e aarch64.
+Controle de câmeras JOOAN/CAM720 pela LAN no Home Assistant. Versão **0.19.0**, para amd64 e aarch64.
 
 ## Instalação
 
@@ -24,6 +24,8 @@ Os comandos, velocidade, fallback e parada do PTZ foram preservados. Sem vídeo 
 Foram removidos os painéis de detecção, alertas, gravação, armazenamento, agendas e configurações brutas, além das consultas exclusivas de plataforma/rede/capabilities LAN. A identificação essencial e a checagem opcional de hora permanecem.
 
 ## Horário automático
+
+Veja também a [configuração da posição de referência e do retorno periódico](jooan_ptz/DOCS.md#posição-de-referência).
 
 **Sincronizar horário automaticamente** vem habilitado por padrão. Compara UTC com o host ao iniciar e a cada cinco minutos (ou no próximo heartbeat), corrige diferenças acima de cinco segundos e confirma por ONVIF nas câmeras compatíveis. A opção pode ser desligada.
 

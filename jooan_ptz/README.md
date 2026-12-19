@@ -8,6 +8,7 @@ Controle local de câmeras JOOAN/CAM720 pelo Home Assistant.
 - Duas lentes com captura manual e vídeo do substream original, uma lente por vez.
 - H.264 sem recompressão, redução adicional de resolução ou filtro de FPS.
 - PTZ CGI e ONVIF com velocidade, fallback e parada preservados.
+- Posição de referência na JA-A12 .114, com retorno manual ou periódico.
 - Heartbeat ICMP e credenciais somente no backend.
 - Sincronização UTC habilitada por padrão nas câmeras compatíveis, com seleção de fuso.
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, render_template, request
 
-from camera import JooanAuthError, JooanCamera, redact_secrets
+from camera import JooanAuthError, JooanCamera, JooanCameraError, redact_secrets
 from probe import onvif_continuous_move, onvif_ptz_discovery, start_substream_video
 
 
@@ -54,6 +54,8 @@ _ptz_onvif_disabled_until = 0.0
 _ptz_onvif_discovery_attempted = False
 _validation_started = False
 _last_time_check = None
+_next_home_check = 0.0
+_verify_home = False
 _state = {
     "configured": False,
     "online": False,
@@ -80,6 +82,7 @@ _state = {
     "ptz_last_transport": None,
     "ptz_last_error": None,
     "time_sync": {"status": "disabled"},
+    "home_position": "waiting",
 }
 
 
@@ -391,6 +394,63 @@ def check_camera_time() -> None:
         _LOGGER.warning("Camera UTC check/synchronization failed: %s", redact_secrets(exc))
 
 
+def _home_ready():
+    with _state_lock:
+        return (_state["online"] and _state["authenticated"] and not _state["ptz_moving"]
+                and not _state["validation_running"])
+
+
+def check_home_position():
+    global _next_home_check, _verify_home
+    try:
+        interval = load_config().get("home_interval", 0)
+        if not interval and not _verify_home:
+            return
+        if not _camera_io_lock.acquire(blocking=False):
+            return
+        try:
+            now = time.monotonic()
+            if not _home_ready() or (not _verify_home and (not interval or now < _next_home_check)):
+                return
+            action = "verify" if _verify_home else "restore"
+            _verify_home = False
+            _next_home_check = now + interval
+            result = get_camera().home_position(action)
+            _verify_home = result == "returning"
+            update_state(home_position=result)
+        finally:
+            _camera_io_lock.release()
+    except Exception as exc:
+        update_state(home_position="error")
+        _LOGGER.warning("Home position check failed: %s", redact_secrets(exc))
+
+
+@app.post("/api/home/<action>")
+def home_control(action):
+    global _verify_home, _next_home_check
+    if action not in {"save", "clear", "restore"}:
+        return jsonify(error="Ação desconhecida"), 400
+    if not request.is_json:
+        return jsonify(error="Requer JSON"), 415
+    if not _camera_io_lock.acquire(blocking=False):
+        return jsonify(error="Câmera ocupada. Tente novamente."), 503
+    try:
+        if not _home_ready():
+            return jsonify(error="Aguarde a câmera ficar online e parada."), 409
+        result = get_camera().home_position(action)
+        _verify_home = result == "returning"
+        _next_home_check = time.monotonic() + load_config().get("home_interval", 0)
+        update_state(home_position=result)
+        return jsonify(status=result)
+    except JooanCameraError as exc:
+        return jsonify(error=redact_secrets(exc)), 409
+    except Exception as exc:
+        _LOGGER.warning("Home position operation failed: %s", redact_secrets(exc))
+        return jsonify(error="Falha ao consultar a posição."), 502
+    finally:
+        _camera_io_lock.release()
+
+
 def validation_loop() -> None:
     # PTZ discovery stays lazy; optional clock maintenance uses one ONVIF read
     # without media discovery. RTSP opens only for requested snapshots.
@@ -400,6 +460,7 @@ def validation_loop() -> None:
     finally:
         update_state(validation_running=False)
     check_camera_time()
+    check_home_position()
     while True:
         time.sleep(_validation_interval())
         heartbeat_camera()
@@ -422,6 +483,7 @@ def validation_loop() -> None:
             time.sleep(RECOVERY_GRACE)
             validate_camera()
         check_camera_time()
+        check_home_position()
 
 
 def start_validation() -> None:
@@ -486,6 +548,7 @@ def _ptz_sequence_is_current(client_id: str | None, sequence: int | None) -> boo
 @app.post("/api/ptz/<direction>")
 def ptz(direction: str):
     global _ptz_onvif_disabled_until, _ptz_onvif_discovery_attempted
+    global _next_home_check, _verify_home
 
     if direction not in PTZ_DIRECTIONS:
         return jsonify({"error": "Unsupported PTZ command"}), 400
@@ -518,6 +581,10 @@ def ptz(direction: str):
             return jsonify({"ok": True, "ignored": True, "reason": "superseded PTZ request"})
 
         camera = get_camera()
+        _verify_home = False
+        _next_home_check = max(_next_home_check, time.monotonic() + 10)
+        if direction != "stop":
+            update_state(home_position="waiting")
         onvif_error = None
 
         # The first real PTZ movement performs one minimal capabilities/profiles

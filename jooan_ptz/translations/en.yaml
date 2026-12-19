@@ -1,4 +1,7 @@
 configuration:
+  home_interval:
+    name: Home position interval (seconds)
+    description: Zero disables automatic return. Use 300 to check the saved position every five minutes on the next available heartbeat.
   camera_ip:
     name: Camera IP address
     description: Local RFC1918, ULA or link-local IP address of the camera. Public addresses and hostnames are rejected.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.0
+
+- Added a saved PTZ home position and optional periodic return for JA-A12 firmware 05.02.31.114. Arrival is checked using motor coordinates.
+- Verify the configured timezone again after correcting the UTC clock.
+
 ## 0.18.13
 
 - Enabled automatic UTC synchronization by default; explicitly saved disabled settings remain respected.

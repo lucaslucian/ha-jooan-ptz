@@ -2,6 +2,16 @@
 
 ## Configuração
 
+### Posição de referência
+
+Na JA-A12 com firmware 05.02.31.114, enquadre a cena, aguarde a parada e clique em **Salvar posição atual**. O App usa uma das seis vagas da câmera e reserva o nome `HA-Home-X-Y` com as coordenadas lidas. Mantenha esse nome. Para trocar o enquadramento, use **Remover referência**, mova e salve novamente. Os demais presets continuam disponíveis no aplicativo da câmera. Se o enquadramento já estiver cadastrado em outro preset, a câmera pode recusar a duplicata.
+
+**Voltar à posição** faz uma consulta imediata. Para retorno automático, defina **Intervalo de retorno à posição** (`home_interval`) em segundos e reinicie o App. Por exemplo, `300` verifica a cada cinco minutos no primeiro heartbeat disponível. O padrão `0` permite usar apenas os botões. A verificação roda no backend mesmo com o painel fechado.
+
+Quando X ou Y difere, o App pede o retorno e confere a posição reportada no heartbeat seguinte. O painel distingue pedido enviado, chegada confirmada e destino ainda não alcançado. A medição vem dos motores. Após recalibrar a câmera ou alterar sua montagem, confira o enquadramento pelo vídeo e salve a referência novamente.
+
+### Opções do App
+
 | Opção | Padrão | Descrição |
 |---|---:|---|
 | `camera_ip` | obrigatório | IP local literal da câmera |

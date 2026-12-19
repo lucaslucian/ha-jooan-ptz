@@ -252,7 +252,7 @@ def test_clock_defaults_to_enabled_and_passes_selected_offset(monkeypatch):
 @pytest.mark.parametrize("offset", ["UTC+05:45", "UTC-03:30", "UTC+00:00"])
 def test_selected_timezone_is_verified_and_epoch_stays_utc(monkeypatch, offset):
     camera = JooanCamera("10.0.0.10", "admin", "test-password")
-    zones = iter(["GMT+01:00", offset.replace("UTC", "GMT")])
+    zones = iter(["GMT+01:00", offset.replace("UTC", "GMT"), offset.replace("UTC", "GMT")])
     monkeypatch.setattr(camera, "get_device_features", lambda: DeviceInfo(
         model="JA-A12", firmware_version="84025202", timezone=next(zones)))
     monkeypatch.setattr(camera_module.time, "time", lambda: 1893456000)
